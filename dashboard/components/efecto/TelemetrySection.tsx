@@ -47,6 +47,7 @@ interface TelemetrySectionProps {
 	dataWithGPSCoordinates: TelemetryDataPoint[];
 	racingLineData: FeatureCollection | undefined;
 	sectorStartPct?: number[];
+	lapId: number;
 	hoverCoordinates: { lon: number; lat: number } | null;
 	hoveredIndex: number | null;
 	onHover: (index: number | null) => void;
@@ -59,6 +60,7 @@ export default function TelemetrySection({
 	dataWithGPSCoordinates,
 	racingLineData,
 	sectorStartPct: trackSectorStarts,
+	lapId,
 	hoverCoordinates,
 	hoveredIndex,
 	onHover,
@@ -67,6 +69,13 @@ export default function TelemetrySection({
 }: TelemetrySectionProps) {
 	const sectorStartPct = trackSectorStarts ?? DEFAULT_SECTOR_STARTS;
 	const [activeSector, setActiveSector] = useState<number | null>(null);
+
+	// New lap starts on the full lap. Reset during render so there's no frame zoomed to the old sector.
+	const [prevLapId, setPrevLapId] = useState(lapId);
+	if (prevLapId !== lapId) {
+		setPrevLapId(lapId);
+		setActiveSector(null);
+	}
 
 	// LapDistPct is 0-100, sector_start_pct is 0-1; the last sector ends at 100.
 	const sectorRange = useMemo((): [number, number] | null => {

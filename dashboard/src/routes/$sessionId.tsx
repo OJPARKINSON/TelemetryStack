@@ -215,6 +215,7 @@ function SessionPageInner({
 					dataWithGPSCoordinates={data}
 					racingLineData={racingLineData}
 					sectorStartPct={track?.sector_start_pct}
+					lapId={currentLapId}
 					hoverCoordinates={hoverCoordinates}
 					hoveredIndex={hoveredIndex}
 					onHover={handleChartHover}
