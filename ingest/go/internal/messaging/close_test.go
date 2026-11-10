@@ -92,3 +92,33 @@ func TestCloseContext_InterruptAbandonsAndReports(t *testing.T) {
 		t.Errorf("interrupted Close took %v, want about SHUTDOWN_TIMEOUT", d)
 	}
 }
+
+// The final partial batch, flushed by Close, must queue behind the earlier batches rather than
+// publish alongside them: one session's batches are never in flight at once, so they arrive in order.
+func TestClose_FinalBatchWaitsForQueuedBatches(t *testing.T) {
+	var inFlight, maxInFlight atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inFlight.Add(1)
+		for m := maxInFlight.Load(); n > m && !maxInFlight.CompareAndSwap(m, n); m = maxInFlight.Load() {
+		}
+		time.Sleep(20 * time.Millisecond)
+		inFlight.Add(-1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	cfg := testConfig(srv.URL)
+	cfg.BatchSizeRecords = 10
+	ps := newTestPubSub(t, cfg, srv.Client())
+
+	queueBatches(t, ps, 3)
+	if err := ps.AddStructRecords(testfixtures.Ticks(5, 1)); err != nil { // stays buffered until Close
+		t.Fatal(err)
+	}
+	if err := ps.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if m := maxInFlight.Load(); m != 1 {
+		t.Errorf("max concurrent publishes = %d, want 1", m)
+	}
+}

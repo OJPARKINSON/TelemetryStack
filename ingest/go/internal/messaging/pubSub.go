@@ -54,10 +54,9 @@ type PubSub struct {
 	maxConsecutiveFailures int
 
 	// Async publishing
-	publishQueue   chan *publishRequest
-	publishWg      sync.WaitGroup
-	publishDone    chan struct{}
-	isShuttingDown atomic.Bool
+	publishQueue chan *publishRequest
+	publishWg    sync.WaitGroup
+	publishDone  chan struct{}
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -365,13 +364,6 @@ func (ps *PubSub) flushBatchInternal() error {
 		ps.lastFlush = time.Now()
 	}
 
-	// During shutdown, publish synchronously to avoid queuing delays
-	if ps.isShuttingDown.Load() {
-		err := ps.doPublish(batch, payload, encoding)
-		advance()
-		return err
-	}
-
 	req := &publishRequest{
 		batch:    batch,
 		data:     payload,
@@ -412,10 +404,8 @@ func (ps *PubSub) CloseContext(ctx context.Context) error {
 }
 
 func (ps *PubSub) close(ctx context.Context) error {
-	// Makes further flushes publish synchronously instead of via the queue.
-	ps.isShuttingDown.Store(true)
-
-	// Flush any remaining batches
+	// The final batch goes through the queue like the rest: publishWorker is still running, so it
+	// lands behind the earlier batches instead of racing them.
 	if !ps.config.DryRun {
 		if err := ps.FlushBatch(); err != nil {
 			log.Printf("Worker %d: Error flushing final batch: %v", ps.workerID, err)
