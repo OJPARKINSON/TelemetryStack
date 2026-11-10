@@ -1,6 +1,6 @@
 # TelemetryStack
 
-A self-hosted telemetry pipeline for iRacing. Parses `.ibt` files, stores time-series data in QuestDB, and serves an interactive dashboard with synchronised track maps and telemetry charts — built to run on a Raspberry Pi 5.
+A self-hosted telemetry pipeline for iRacing. Parses `.ibt` files, stores time-series data in QuestDB, and serves an interactive dashboard with synchronised track maps and telemetry charts — built to run on a Raspberry Pi 5 (16 GB).
 
 Inspired by how professional motorsport teams process data: direct ingestion, time-series storage, and analysis tooling — no unnecessary infrastructure.
 
@@ -30,7 +30,7 @@ Inspired by how professional motorsport teams process data: direct ingestion, ti
 - **Parses** iRacing `.ibt` binary telemetry (mmap zero-copy, 46+ channels at 60 Hz)
 - **Stores** time-series data in QuestDB (speed, throttle, brake, RPM, GPS, tire temps, G-forces, fuel, and more)
 - **Visualises** laps on an interactive dashboard with synchronised track maps and telemetry charts
-- **Runs** on a Pi 5 behind Traefik with Tailscale access, Prometheus metrics, and Grafana dashboards
+- **Runs** on a Raspberry Pi 5 (16 GB) behind Traefik with Tailscale access, Prometheus metrics, and Grafana dashboards
 
 ## Stack
 
