@@ -95,10 +95,12 @@ func TestPublish_ReusesConnectionsAcrossWorkers(t *testing.T) {
 		t.Fatalf("requests = %d, want %d", got, workers*batches)
 	}
 
+	// The transport may race an extra dial while a conn is being returned, so the bound is
+	// MaxConnsPerHost (2×workers), not exactly one connection per worker.
 	got := newConns.Load()
-	if got > workers {
+	if got > 2*workers {
 		t.Errorf("opened %d connections for %d requests across %d workers, want <= %d",
-			got, workers*batches, workers, workers)
+			got, workers*batches, workers, 2*workers)
 	}
 	// Stated separately so a failure distinguishes "regressed to a connection
 	// per request" from "off by one".

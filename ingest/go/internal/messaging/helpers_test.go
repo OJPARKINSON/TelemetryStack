@@ -16,7 +16,7 @@ func testConfig(url string) *config.Config {
 		IngestURL:        url,
 		Compression:      "zstd",
 		WorkerCount:      4,
-		BatchSizeRecords: 1 << 30,
+		BatchSizeRecords: 1 << 20, // never reached; NewPubSub preallocates this many pointers
 		BatchSizeBytes:   1 << 30,
 		BatchTimeout:     time.Hour,
 		MaxRetries:       0,
