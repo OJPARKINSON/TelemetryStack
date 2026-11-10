@@ -23,8 +23,9 @@ func compressBatch(cfg *config.Config, data []byte) (payload []byte, encoding st
 		return data, "", nil
 	}
 
-	// Pre-size: a nil dst makes EncodeAll regrow the slice repeatedly on multi-MB batches.
-	out := zstdEncoder().EncodeAll(data, make([]byte, 0, len(data)/2))
+	// Pre-size to the measured ~3x ratio (learnings/wire-format.md): a nil dst regrows repeatedly on
+	// multi-MB batches, and a bigger guess stays allocated while the payload waits in the queue.
+	out := zstdEncoder().EncodeAll(data, make([]byte, 0, len(data)/3))
 	if len(out) == 0 && len(data) > 0 {
 		return nil, "", fmt.Errorf("zstd produced an empty frame for %d bytes", len(data))
 	}
