@@ -1,4 +1,4 @@
-.PHONY: build restart logs build-push build-push-dashboard build-push-telemetry
+.PHONY: build restart logs build-push build-push-dashboard build-push-telemetry e2e-netsim e2e-resources
 
 build:
 	@cd ingest/go && go build -o bin/ingest ./cmd/ingest
@@ -61,3 +61,11 @@ build-push-telemetry:
 
 build-push: build-push-dashboard build-push-telemetry
 	@echo "🎉 All images built and pushed."
+
+# Upload sandbox (e2e/tests/netsim_test.go): ingest → toxiproxy → service → QuestDB in containers.
+# Env: IBT_DIR, SUBSET_FILES, RUNS. Results feed learnings/upload-bottleneck.md.
+e2e-netsim:
+	@cd e2e && E2E_NETSIM=1 go test ./tests -run TestUploadNetworkProfiles -skip 'TestUploadNetworkProfiles/slow' -v -timeout 180m
+
+e2e-resources:
+	@cd e2e && E2E_NETSIM=1 go test ./tests -run TestUploadResourceLimits -v -timeout 180m

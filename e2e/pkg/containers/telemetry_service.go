@@ -2,6 +2,7 @@ package containers
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork) *testcontainers.DockerContainer {
+func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork, opts ...testcontainers.ContainerCustomizer) *testcontainers.DockerContainer {
 	const name = "e2e-telemetryService"
 	removeContainerByName(ctx, name)
 
@@ -23,9 +24,7 @@ func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers
 		BuildArgs:  map[string]*string{},
 	}
 
-	container, err := testcontainers.Run(
-		ctx,
-		"",
+	base := []testcontainers.ContainerCustomizer{
 		testcontainers.WithDockerfile(df),
 		testcontainers.WithExposedPorts("9092/tcp", "6060/tcp", "8010/tcp"),
 		testcontainers.WithName(name),
@@ -34,12 +33,15 @@ func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers
 			"QUESTDB_HOST":     "questdb",
 			"QUESTDB_PORT":     "9000",
 			"SENDER_POOL_SIZE": "60",
+			"QUESTDB_PROTOCOL": os.Getenv("QUESTDB_PROTOCOL"), // v1 (default) | v2 | qwp
 		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("Starting to consume tick batches"),
 		),
 		network.WithNetwork([]string{"telemetry-service"}, nw),
-	)
+	}
+	// opts go last so they override the defaults above (env maps merge, later wins).
+	container, err := testcontainers.Run(ctx, "", append(base, opts...)...)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("Error running telemetry service: %v", err)

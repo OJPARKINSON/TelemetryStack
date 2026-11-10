@@ -9,13 +9,11 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-func SpinUpQuestDB(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork) *testcontainers.DockerContainer {
+func SpinUpQuestDB(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork, opts ...testcontainers.ContainerCustomizer) *testcontainers.DockerContainer {
 	const name = "e2e-questdb"
 	removeContainerByName(ctx, name)
 
-	container, err := testcontainers.Run(
-		ctx,
-		"questdb/questdb:latest",
+	base := []testcontainers.ContainerCustomizer{
 		testcontainers.WithName(name),
 		testcontainers.WithExposedPorts("9002:9000", "8812:8812", "9009:9009", "9003:9003"),
 		testcontainers.WithEnv(map[string]string{
@@ -36,7 +34,9 @@ func SpinUpQuestDB(t *testing.T, ctx context.Context, nw *testcontainers.DockerN
 			wait.ForListeningPort("8812/tcp"),
 		),
 		network.WithNetwork([]string{"questdb"}, nw),
-	)
+	}
+	// opts go last so they override the defaults above (env maps merge, later wins).
+	container, err := testcontainers.Run(ctx, "questdb/questdb:latest", append(base, opts...)...)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("Error running QuestDB server: %v", err)
