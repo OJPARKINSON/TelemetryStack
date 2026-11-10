@@ -3,6 +3,8 @@ package questdb
 import (
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"time"
 
 	"github.com/ojparkinson/telemetryService/internal/config"
@@ -14,6 +16,25 @@ type SenderPool struct {
 	size int
 	host string
 	port int
+}
+
+// senderOpts picks the QuestDB write protocol from QUESTDB_PROTOCOL: v1 (default, ILP text over
+// TCP), v2 (ILP over TCP with binary doubles) or qwp (binary columnar over WebSocket on :9000).
+// See learnings/upload-bottleneck.md.
+func senderOpts(host string) []qdb.LineSenderOption {
+	switch p := os.Getenv("QUESTDB_PROTOCOL"); p {
+	case "qwp":
+		return []qdb.LineSenderOption{qdb.WithQwp(), qdb.WithAddress(host + ":9000")}
+	case "v2":
+		return []qdb.LineSenderOption{qdb.WithTcp(), qdb.WithAddress(host + ":9009"),
+			qdb.WithInitBufferSize(2 * 1024 * 1024), qdb.WithProtocolVersion(qdb.ProtocolVersion2)}
+	default:
+		if p != "" && p != "v1" {
+			log.Printf("unknown QUESTDB_PROTOCOL %q, using v1", p)
+		}
+		return []qdb.LineSenderOption{qdb.WithTcp(), qdb.WithAddress(host + ":9009"),
+			qdb.WithInitBufferSize(2 * 1024 * 1024)}
+	}
 }
 
 func NewSenderPool(config *config.Config) (*SenderPool, error) {
@@ -32,12 +53,7 @@ func NewSenderPool(config *config.Config) (*SenderPool, error) {
 		var err error
 
 		for attempt := 0; attempt < maxRetries; attempt++ {
-			sender, err = qdb.NewLineSender(
-				context.Background(),
-				qdb.WithTcp(),
-				qdb.WithAddress(fmt.Sprintf("%s:9009", config.QuestDbHost)),
-				qdb.WithInitBufferSize(2*1024*1024),
-			)
+			sender, err = qdb.NewLineSender(context.Background(), senderOpts(config.QuestDbHost)...)
 
 			if err == nil {
 				break
