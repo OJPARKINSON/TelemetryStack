@@ -27,6 +27,7 @@ var rootCmd = &cobra.Command{
 		if telemetryPath == "" {
 			return fmt.Errorf("no telemetry path found")
 		} else {
+			cmd.SilenceUsage = true // an upload failure isn't a usage error
 			return Process(telemetryPath)
 		}
 

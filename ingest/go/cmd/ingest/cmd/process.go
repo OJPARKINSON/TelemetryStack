@@ -183,6 +183,10 @@ func Process(telemetryFolder string) error {
 		}
 	}
 
+	// Failed files are shown in the progress view; the exit code must say so too.
+	if failed := pool.GetMetrics().TotalFilesFailed; failed > 0 {
+		return fmt.Errorf("%d of %d files failed to upload; re-run to retry them", failed, expectedFiles)
+	}
 	return nil
 }
 

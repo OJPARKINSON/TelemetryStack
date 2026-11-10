@@ -398,13 +398,20 @@ func (ps *PubSub) FlushBatch() error {
 	return ps.flushBatchInternal()
 }
 
-func (ps *PubSub) Close() error {
+// Close flushes, waits for every queued batch to publish, and returns an error if any failed.
+// It waits as long as the drain takes: backpressure bounds the queue and doPublish bounds each
+// batch's retries, so a slow link only makes it slower, never lossy.
+func (ps *PubSub) Close() error { return ps.CloseContext(context.Background()) }
+
+// CloseContext is Close, except that once ctx is done (an interrupt) the drain gets
+// SHUTDOWN_TIMEOUT more before the remaining batches are abandoned.
+func (ps *PubSub) CloseContext(ctx context.Context) error {
 	var err error
-	ps.closeOnce.Do(func() { err = ps.close() })
+	ps.closeOnce.Do(func() { err = ps.close(ctx) })
 	return err
 }
 
-func (ps *PubSub) close() error {
+func (ps *PubSub) close(ctx context.Context) error {
 	// Makes further flushes publish synchronously instead of via the queue.
 	ps.isShuttingDown.Store(true)
 
@@ -427,15 +434,22 @@ func (ps *PubSub) close() error {
 
 	select {
 	case <-done:
-		// Normal shutdown completed
-	case <-time.After(ps.shutdownTimeout()):
-		log.Printf("Worker %d: shutdown timed out, abandoning %d queued batches for session %s; re-ingest the file",
-			ps.workerID, len(ps.publishQueue), ps.sessionID)
+	case <-ctx.Done():
+		select {
+		case <-done:
+		case <-time.After(ps.shutdownTimeout()):
+			log.Printf("Worker %d: interrupted, abandoning %d queued batches for session %s; re-ingest the file",
+				ps.workerID, len(ps.publishQueue), ps.sessionID)
+		}
 	}
 
+	// Aborts in-flight requests; the worker then fails what's left fast, and each counts as failed.
 	ps.cancel()
+	<-done
 
-	// Close completes silently - stats available via GetMetrics()
+	if n := ps.failedBatchCount.Load(); n > 0 {
+		return fmt.Errorf("%d batches failed to publish for session %s; re-ingest the file", n, ps.sessionID)
+	}
 	return nil
 }
 

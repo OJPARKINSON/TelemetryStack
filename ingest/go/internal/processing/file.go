@@ -149,13 +149,19 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 			if flushErr := processor.FlushPendingData(); flushErr != nil {
 				log.Printf("Failed to flush processor on error: %v", flushErr)
 			}
-			pubSub.Close()
+			_ = pubSub.CloseContext(ctx) // already failing; err is the cause worth reporting
 			return nil, err
 		}
 
 		if err := processor.Close(); err != nil {
-			pubSub.Close()
+			_ = pubSub.CloseContext(ctx)
 			return nil, fmt.Errorf("error closing processor for group %d: %w\nAction: Check telemetry service connectivity and disk space", groupNumber, err)
+		}
+
+		// Close drains the publish queue, so metrics and failures are only final after it.
+		if err := pubSub.CloseContext(ctx); err != nil {
+			ibt.CloseAllStubs(groups)
+			return nil, fmt.Errorf("group %d: %w", groupNumber, err)
 		}
 
 		// Collect metrics from this group's PubSub
@@ -170,11 +176,6 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 			allMessagingMetrics.TotalBytes += metrics.TotalBytes
 			allMessagingMetrics.FailedBatches += metrics.FailedBatches
 			allMessagingMetrics.PersistedBatches += metrics.PersistedBatches
-		}
-
-		// Close PubSub for this group
-		if err := pubSub.Close(); err != nil {
-			log.Printf("Failed to close PubSub for group %d: %v", groupNumber, err)
 		}
 	}
 
