@@ -12,6 +12,7 @@ import (
 
 	"github.com/ojparkinson/telemetryService/internal/domain"
 	"github.com/ojparkinson/telemetryService/internal/metrics"
+	"golang.org/x/sync/semaphore"
 )
 
 var ErrQueueFull = domain.ErrQueueFull
@@ -26,6 +27,12 @@ type Queue struct {
 	workerWg sync.WaitGroup
 	Workers  int
 	maxMerge int
+
+	// budget caps points held between WriteBatch and the QuestDB write, so memory is bounded
+	// by points rather than batch count (learnings/upload-bottleneck.md).
+	budget    *semaphore.Weighted
+	maxPoints int64
+	admitWait time.Duration // how long WriteBatch waits for budget before ErrQueueFull (→ 429)
 }
 
 func NewQueue(writer domain.TelemetryWriter) *Queue {
@@ -42,6 +49,12 @@ func NewQueue(writer domain.TelemetryWriter) *Queue {
 			maxMerge = n
 		}
 	}
+	maxPoints := int64(400_000) // ~200 MB of points at the ~500 B/point measured in the e2e sandbox
+	if v := os.Getenv("QUEUE_MAX_POINTS"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			maxPoints = n
+		}
+	}
 	bufSize := workers * 8
 
 	queue := &Queue{
@@ -52,6 +65,10 @@ func NewQueue(writer domain.TelemetryWriter) *Queue {
 		workerWg: sync.WaitGroup{},
 		Workers:  workers,
 		maxMerge: maxMerge,
+
+		budget:    semaphore.NewWeighted(maxPoints),
+		maxPoints: maxPoints,
+		admitWait: 10 * time.Second, // well under the ingest client's 30s request timeout
 	}
 
 	for i := range queue.workerCh {
@@ -100,6 +117,7 @@ func (q *Queue) StartWorker(id int) {
 		defer q.workerWg.Done()
 		for batch := range q.workerCh[id] {
 			merged := batch
+			held := q.weight(batch)
 			coalesced := 0
 			for len(merged) < q.maxMerge {
 				select {
@@ -108,6 +126,7 @@ func (q *Queue) StartWorker(id int) {
 						goto flush
 					}
 					merged = append(merged, extra...)
+					held += q.weight(extra)
 					coalesced++
 				default:
 					goto flush
@@ -125,18 +144,36 @@ func (q *Queue) StartWorker(id int) {
 			if err := q.writer.WriteBatch(context.Background(), merged); err != nil {
 				log.Printf("queue worker %d: write failed (%d points): %v", id, len(merged), err)
 			}
+			q.budget.Release(held)
 		}
 	}()
 }
 
+// weight is a batch's share of the budget; a batch bigger than the whole budget takes all of it.
+func (q *Queue) weight(batch []*domain.TelemetryPoint) int64 {
+	return min(int64(len(batch)), q.maxPoints)
+}
+
+// WriteBatch queues records once the points budget has room, waiting up to admitWait.
+// It returns ErrQueueFull (the handler answers 429, which the ingest retries) rather than
+// letting buffered points grow until the container is OOM-killed.
 func (q *Queue) WriteBatch(ctx context.Context, records []*domain.TelemetryPoint) error {
 	start := time.Now()
+	n := q.weight(records)
+
+	admitCtx, cancel := context.WithTimeout(ctx, q.admitWait)
+	defer cancel()
+	if err := q.budget.Acquire(admitCtx, n); err != nil {
+		return ErrQueueFull
+	}
+
 	select {
 	case q.routerCh <- records:
 		metrics.QueueEnqueueDuration.Observe(time.Since(start).Seconds())
 		metrics.QueueDepth.Set(float64(len(q.routerCh)))
 		return nil
 	case <-ctx.Done():
+		q.budget.Release(n)
 		return ErrQueueFull
 	}
 }
