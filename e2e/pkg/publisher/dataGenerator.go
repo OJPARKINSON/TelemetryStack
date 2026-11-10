@@ -1,38 +1,36 @@
 package mockPublisher
 
 import (
-	"fmt"
-	"math/rand"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func GenerateBatch(numBatches, recordsPerBatch int) []*TelemetryBatch {
+	start := time.Now()
 	items := make([]*TelemetryBatch, numBatches)
 	for i := 0; i < numBatches; i++ {
 		items[i] = &TelemetryBatch{
 			SessionId: "test-session",
 			BatchId:   "batch-" + string(rune(i)),
-			Records:   GenerateRecords(recordsPerBatch),
+			Records:   GenerateRecords(start.Add(time.Duration(i*recordsPerBatch)*time.Microsecond), recordsPerBatch),
 		}
 	}
 	return items
 }
 
-func GenerateRecords(count int) []*Telemetry {
-	now := time.Now()
+// GenerateRecords gives each record its own timestamp, 1µs apart from start: the table dedups on
+// (timestamp, session_id), so equal timestamps would overwrite each other.
+func GenerateRecords(start time.Time, count int) []*Telemetry {
 	records := make([]*Telemetry, count)
 	for i := 0; i < count; i++ {
 		records[i] = &Telemetry{
-			SessionId:          fmt.Sprintf("session-%d", rand.Int()),
 			TrackName:          "Spa-Francorchamps",
 			TrackId:            "14",
 			LapId:              "lap-1",
 			SessionNum:         "0",
 			SessionType:        "Race",
 			SessionName:        "Feature Race",
-			CarId:              "mercedes_amg_gt3",
 			Speed:              150.5,
 			LapDistPct:         0.45,
 			SessionTime:        123.45,
@@ -69,7 +67,7 @@ func GenerateRecords(count int) []*Telemetry {
 			RFtempM:            86.1,
 			LRtempM:            84.5,
 			RRtempM:            85.0,
-			TickTime:           timestamppb.New(now),
+			TickTime:           timestamppb.New(start.Add(time.Duration(i) * time.Microsecond)),
 		}
 
 	}

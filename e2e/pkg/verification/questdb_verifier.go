@@ -31,7 +31,7 @@ type column struct {
 func GetRecordCount() (int, error) {
 	u, err := url.Parse("http://localhost:9002")
 	if err != nil {
-		return -1, fmt.Errorf("error parsing url, ", err)
+		return -1, fmt.Errorf("error parsing url: %w", err)
 	}
 
 	u.Path += "exec"
@@ -44,7 +44,7 @@ func GetRecordCount() (int, error) {
 
 	res, err := http.Get(url)
 	if err != nil {
-		return -1, fmt.Errorf("error to get stored records, ", err)
+		return -1, fmt.Errorf("error to get stored records: %w", err)
 	}
 
 	defer res.Body.Close()
@@ -61,20 +61,16 @@ func GetRecordCount() (int, error) {
 	}
 
 	if len(response.Dataset) == 0 || len(response.Dataset[0]) == 0 {
-		log.Printf("empty dataset in response")
+		return -1, fmt.Errorf("empty dataset in count response: %s", body)
 	}
 
-	actualCount := int(response.Dataset[0][0].(float64)) // JSON numbers are float64
-
-	log.Printf("✓ Count validation passed: %d records", actualCount)
-
-	return actualCount, nil
+	return int(response.Dataset[0][0].(float64)), nil // JSON numbers are float64
 }
 
 func TunicateTable() error {
 	u, err := url.Parse("http://localhost:9002")
 	if err != nil {
-		return fmt.Errorf("error parsing url, ", err)
+		return fmt.Errorf("error parsing url: %w", err)
 	}
 
 	u.Path += "exec"
@@ -87,7 +83,7 @@ func TunicateTable() error {
 
 	res, err := http.Get(url)
 	if err != nil {
-		return fmt.Errorf("error making request to truncate table, ", err)
+		return fmt.Errorf("error making request to truncate table: %w", err)
 	}
 
 	defer res.Body.Close()

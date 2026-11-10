@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"runtime"
 	sync "sync"
@@ -58,19 +57,33 @@ func (p *Publisher) PublishBatch(ctx context.Context, batches []*TelemetryBatch)
 					continue
 				}
 
-				dataReader := bytes.NewReader(data)
-
-				res, err := client.Post("http://"+p.serverUrl+"/api/ingest", "application/x-protobuf", dataReader)
-				if err != nil {
-					log.Printf("Worker %d: Failed to publish batch %s: %v", batch.WorkerId, batch.BatchId, err)
-
+				// Retry timeouts, 429 and 5xx like the real ingest: the service now sheds load with 429
+				// when its points budget is full (learnings/upload-bottleneck.md).
+				var lastErr error
+				for attempt := 0; attempt < 5; attempt++ {
+					if attempt > 0 {
+						time.Sleep(time.Duration(250<<attempt) * time.Millisecond)
+					}
+					res, err := client.Post("http://"+p.serverUrl+"/api/ingest", "application/x-protobuf", bytes.NewReader(data))
+					if err != nil {
+						lastErr = err
+						continue
+					}
+					res.Body.Close()
+					if res.StatusCode >= 200 && res.StatusCode < 300 {
+						lastErr = nil
+						break
+					}
+					lastErr = fmt.Errorf("status %d", res.StatusCode)
+					if res.StatusCode != http.StatusTooManyRequests && res.StatusCode < 500 {
+						break
+					}
+				}
+				if lastErr != nil {
+					errChan <- fmt.Errorf("worker %d: batch %s: %w", workerID, batch.BatchId, lastErr)
 					continue
 				}
-				defer res.Body.Close()
-
-				if res.StatusCode >= 200 && res.StatusCode < 300 {
-					published++
-				}
+				published++
 			}
 
 			fmt.Printf("Worker %d published %d batches\n", workerID, published)
