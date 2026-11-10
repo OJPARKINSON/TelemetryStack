@@ -11,8 +11,7 @@ import (
 )
 
 func (wp *WorkerPool) startWorker(workerID int) {
-	workerCtx, cancel := context.WithTimeout(wp.ctx, wp.config.WorkerTimeout)
-	defer cancel()
+	workerCtx := wp.ctx
 
 	for {
 		select {
@@ -71,8 +70,9 @@ func (wp *WorkerPool) processWorkItem(ctx context.Context, workerID int, item Wo
 	defer processor.Close()
 	processor.SetProgressCallback(wp.progress)
 
-	processCtx, processCancel := context.WithTimeout(ctx, wp.config.FileProcessTimeout)
-	defer processCancel()
+	// No timeout: every wait in ProcessFile is bounded (HTTP timeout, capped retries), and a timeout
+	// here would cut off the publish drain mid-upload. Only an interrupt stops a file early.
+	processCtx := ctx
 
 	resultChan := make(chan struct {
 		result *processing.ProcessResult
@@ -95,22 +95,14 @@ func (wp *WorkerPool) processWorkItem(ctx context.Context, workerID int, item Wo
 		result = res.result
 		processErr = res.err
 	case <-processCtx.Done():
-		if processCtx.Err() == context.DeadlineExceeded {
-			processErr = fmt.Errorf("file processing timeout after %v", wp.config.FileProcessTimeout)
-			wp.logger.Error("File processing timeout",
+		// Graceful shutdown - attempt data flush
+		if flushErr := processor.FlushPendingData(); flushErr != nil {
+			wp.logger.Error("Failed to flush pending data during shutdown",
 				zap.String("file", item.FilePath),
-				zap.Duration("timeout", wp.config.FileProcessTimeout),
-				zap.String("action", "File may be corrupted or unusually large - consider increasing FILE_PROCESS_TIMEOUT"))
-		} else {
-			// Graceful shutdown - attempt data flush
-			if flushErr := processor.FlushPendingData(); flushErr != nil {
-				wp.logger.Error("Failed to flush pending data during shutdown",
-					zap.String("file", item.FilePath),
-					zap.Error(flushErr),
-					zap.String("action", "Some data may be lost - check disk persistence directory"))
-			}
-			processErr = fmt.Errorf("processing cancelled due to graceful shutdown")
+				zap.Error(flushErr),
+				zap.String("action", "Some data may be lost - check disk persistence directory"))
 		}
+		processErr = fmt.Errorf("processing cancelled due to graceful shutdown")
 	}
 
 	if processErr != nil {

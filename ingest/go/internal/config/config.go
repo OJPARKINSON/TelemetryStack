@@ -11,15 +11,13 @@ import (
 type Config struct {
 	WorkerCount   int
 	FileQueueSize int
-	WorkerTimeout time.Duration
 
 	BatchSizeBytes int
 	BatchTimeout   time.Duration
 	MaxRetries     int
 	RetryDelay     time.Duration
 
-	FileAgeThreshold   time.Duration
-	FileProcessTimeout time.Duration
+	FileAgeThreshold time.Duration
 
 	GoMaxProcs int
 
@@ -48,15 +46,13 @@ func LoadConfig() *Config {
 	return &Config{
 		WorkerCount:   workerCount,
 		FileQueueSize: getEnvAsInt("FILE_QUEUE_SIZE", 1000),
-		WorkerTimeout: getEnvAsDuration("WORKER_TIMEOUT", 30*time.Minute),
 
 		BatchSizeBytes: getEnvAsInt("BATCH_SIZE_BYTES", 33554432),
 		BatchTimeout:   getEnvAsDuration("BATCH_TIMEOUT", 50*time.Millisecond),
 		MaxRetries:     getEnvAsInt("MAX_RETRIES", 3),
 		RetryDelay:     getEnvAsDuration("RETRY_DELAY", 250*time.Millisecond),
 
-		FileAgeThreshold:   getEnvAsDuration("FILE_AGE_THRESHOLD", 30*time.Second),
-		FileProcessTimeout: getEnvAsDuration("FILE_PROCESS_TIMEOUT", 10*time.Minute),
+		FileAgeThreshold: getEnvAsDuration("FILE_AGE_THRESHOLD", 30*time.Second),
 
 		GoMaxProcs: getEnvAsInt("GOMAXPROCS", cpuCount),
 
