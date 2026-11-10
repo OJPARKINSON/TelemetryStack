@@ -2,6 +2,7 @@ package processing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -95,6 +96,7 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 	var allMessagingMetrics *messaging.PublishMetrics
 	var firstSessionID string
 	var firstTrackName string
+	var uploadErrs []error
 
 	for groupNumber, group := range groups {
 		select {
@@ -159,9 +161,9 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 		}
 
 		// Close drains the publish queue, so metrics and failures are only final after it.
+		// A failed upload doesn't stop the file's other groups; the file still fails at the end.
 		if err := pubSub.CloseContext(ctx); err != nil {
-			ibt.CloseAllStubs(groups)
-			return nil, fmt.Errorf("group %d: %w", groupNumber, err)
+			uploadErrs = append(uploadErrs, fmt.Errorf("group %d: %w", groupNumber, err))
 		}
 
 		// Collect metrics from this group's PubSub
@@ -180,6 +182,10 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 	}
 
 	ibt.CloseAllStubs(groups)
+
+	if len(uploadErrs) > 0 {
+		return nil, errors.Join(uploadErrs...) // the worker reports the file as failed
+	}
 
 	// Notify progress callback that file processing is complete
 	fp.progressCallback.OnFileComplete(fileName)
