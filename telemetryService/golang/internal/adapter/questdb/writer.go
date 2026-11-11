@@ -26,6 +26,18 @@ func (r *Repository) WriteBatch(ctx context.Context, records []*domain.Telemetry
 	metrics.RecordsReceivedTotal.Add(float64(len(records)))
 	metrics.BatchSizeRecords.Observe(float64(len(records)))
 
+	if usePgwire {
+		if err := r.writeBatchPgwire(ctx, records); err != nil {
+			log.Printf("Failed to write telemetry batch over pgwire: %v", err)
+			metrics.DBWriteErrors.Inc()
+			metrics.DBWriteDuration.Observe(time.Since(start).Seconds())
+			return err
+		}
+		metrics.DBWriteDuration.Observe(time.Since(start).Seconds())
+		metrics.RecordsWrittenTotal.Add(float64(len(records)))
+		return nil
+	}
+
 	sender := r.writers.Get()
 	defer r.writers.Return(sender)
 

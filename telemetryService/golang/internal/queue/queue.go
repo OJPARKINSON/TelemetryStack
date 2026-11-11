@@ -35,13 +35,16 @@ type Queue struct {
 	admitWait time.Duration // how long WriteBatch waits for budget before ErrQueueFull (→ 429)
 }
 
-func NewQueue(writer domain.TelemetryWriter) *Queue {
-	workers := max(runtime.GOMAXPROCS(0), 2)
-	if v := os.Getenv("QUEUE_WORKERS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			workers = n
-		}
+// WorkerCount is QUEUE_WORKERS, or GOMAXPROCS (at least 2) when unset.
+func WorkerCount() int {
+	if n, err := strconv.Atoi(os.Getenv("QUEUE_WORKERS")); err == nil && n > 0 {
+		return n
 	}
+	return max(runtime.GOMAXPROCS(0), 2)
+}
+
+func NewQueue(writer domain.TelemetryWriter) *Queue {
+	workers := WorkerCount()
 
 	maxMerge := 100_000
 	if b := os.Getenv("QUEUE_MAX_MERGE"); b != "" {

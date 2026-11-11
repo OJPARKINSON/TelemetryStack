@@ -44,6 +44,7 @@ func main() {
 		log.Fatalf("pgx config fail: %v", err)
 	}
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	config.MaxConns = int32(queue.WorkerCount()) + 4
 
 	pgxPool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {

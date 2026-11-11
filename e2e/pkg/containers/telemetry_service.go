@@ -25,7 +25,7 @@ func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers
 	}
 
 	base := []testcontainers.ContainerCustomizer{
-		testcontainers.WithDockerfile(df),
+		fromSource(df),
 		testcontainers.WithExposedPorts("9092/tcp", "6060/tcp", "8010/tcp"),
 		testcontainers.WithName(name),
 		testcontainers.WithEnv(map[string]string{

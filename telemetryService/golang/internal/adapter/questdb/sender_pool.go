@@ -45,6 +45,10 @@ func NewSenderPool(config *config.Config) (*SenderPool, error) {
 		port: config.QuestDBPort,
 	}
 
+	if usePgwire {
+		return pool, nil // pgwire writes go through the pgx pool; no ILP senders needed
+	}
+
 	maxRetries := 10
 	baseDelay := 1 * time.Second
 

@@ -6,13 +6,15 @@ package tests
 //
 //	E2E_NETSIM=1 go test ./tests -run TestUploadNetworkProfiles -v -timeout 180m
 //	E2E_NETSIM=1 go test ./tests -run TestUploadResourceLimits -v -timeout 180m
+//	E2E_NETSIM=1 go test ./tests -run TestUploadProtocols -v -timeout 300m
 //
-// Env: IBT_DIR (corpus, absolute and under /Users for Podman; default ../../ingest/ibt_files),
+// Env: IBT_DIR (corpus; on macOS Podman it must be under /Users; default ../../ingest/ibt_files),
 // SUBSET_FILES (use the N largest files; default 0 = all for the network sweep, 5 for the
 // resource sweep), RUNS (repeats per config, median reported; default 3).
 // Results feed learnings/upload-bottleneck.md.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -33,17 +35,18 @@ import (
 type tier struct {
 	name             string
 	qdb, svc, ingest containers.Resources
+	proto            string // empty = inherit the host env
 }
 
 // Target host: Raspberry Pi 5, 16 GB (4× Cortex-A76). The sandbox runs on an M4 Pro (14 cores,
 // 24 GB) in a 10 vCPU / 17 GiB Podman VM. Memory limits mirror docker-compose.yml; CPU is scaled.
 var (
 	// A Pi 5's 4×A76 cores ≈ 1.5–2 M4 cores, split between QuestDB and the service.
-	piEquiv = tier{"pi-equiv", containers.Resources{CPUs: 1, HeapMB: 4096}, containers.Resources{CPUs: 0.5, MemMB: 1536}, containers.Resources{CPUs: 2}}
+	piEquiv = tier{"pi-equiv", containers.Resources{CPUs: 1, HeapMB: 4096}, containers.Resources{CPUs: 0.5, MemMB: 1536}, containers.Resources{CPUs: 2}, ""}
 	// Pi 5 on paper: 4 cores, 16 GB, ignoring how much slower each core is.
-	piNominal = tier{"pi-nominal", containers.Resources{CPUs: 3, HeapMB: 4096}, containers.Resources{CPUs: 1, MemMB: 1536}, containers.Resources{CPUs: 4}}
+	piNominal = tier{"pi-nominal", containers.Resources{CPUs: 3, HeapMB: 4096}, containers.Resources{CPUs: 1, MemMB: 1536}, containers.Resources{CPUs: 4}, ""}
 	// docker-compose.yml limits as written (they assume Pi cores; here they're M4 cores).
-	prodCompose = tier{"prod-compose", containers.Resources{CPUs: 4, HeapMB: 4096}, containers.Resources{CPUs: 3, MemMB: 1536}, containers.Resources{CPUs: 3}}
+	prodCompose = tier{"prod-compose", containers.Resources{CPUs: 4, HeapMB: 4096}, containers.Resources{CPUs: 3, MemMB: 1536}, containers.Resources{CPUs: 3}, ""}
 )
 
 // The internet uplink is assumed to be at least 100 Mbit/s; LAN and Wi-Fi cover a home-hosted server.
@@ -113,6 +116,45 @@ func TestUploadResourceLimits(t *testing.T) {
 	}
 }
 
+// protocolCases sizes a 6-core / 12-thread host (Ryzen 7600X): every case stays at ≤10 threads and
+// ≤14 GB so other containers on the box (Immich) keep some headroom.
+func protocolCases() []tier {
+	cases := []tier{piEquiv}
+	at := func(name string, qdbCPUs, svcCPUs, ingCPUs float64) {
+		cases = append(cases, tier{name,
+			containers.Resources{CPUs: qdbCPUs, HeapMB: 4096}, containers.Resources{CPUs: svcCPUs, MemMB: 1536}, containers.Resources{CPUs: ingCPUs}, ""})
+	}
+	for _, n := range []float64{0.5, 1, 2, 4} {
+		at(fmt.Sprintf("svc-cpu-%g", n), 4, n, 2)
+	}
+	for _, n := range []float64{1, 2, 4, 6} {
+		at(fmt.Sprintf("qdb-cpu-%g", n), n, 4, 2)
+	}
+	// The client needs ~2 CPUs at 300k+ rows/s; with 1 it was the bottleneck.
+	at("max", 3, 3, 4)
+	return cases
+}
+
+// TestUploadProtocols compares QuestDB write protocols (ILP v1, ILP v2, QWP, pgwire) across the
+// CPU tiers in protocolCases, unthrottled. PROTOCOLS picks a subset (comma-separated).
+func TestUploadProtocols(t *testing.T) {
+	sb := newSandbox(t, envInt("SUBSET_FILES", 5))
+	if err := sb.proxy.SetProfile(sb.ctx, netProfiles[0]); err != nil {
+		t.Fatalf("set profile: %v", err)
+	}
+	protos := strings.Split(cmp.Or(os.Getenv("PROTOCOLS"), "v1,v2,qwp,pgwire"), ",")
+	for _, p := range protos {
+		t.Run(p, func(t *testing.T) {
+			for _, c := range protocolCases() {
+				c.proto = p
+				t.Run(c.name, func(t *testing.T) {
+					sb.measure(t, p+"/"+c.name, sb.startStack(t, c))
+				})
+			}
+		})
+	}
+}
+
 type sandbox struct {
 	ctx    context.Context
 	nw     *testcontainers.DockerNetwork
@@ -157,6 +199,9 @@ func newSandbox(t *testing.T, subset int) *sandbox {
 func (sb *sandbox) startStack(t *testing.T, c tier) *stack {
 	qdb := containers.SpinUpQuestDB(t, sb.ctx, sb.nw, containers.QuestDBLimits(c.qdb)...)
 	env := map[string]string{"SENDER_POOL_SIZE": "4", "QUEUE_WORKERS": "4", "QUEUE_MAX_POINTS": "400000"} // prod values
+	if c.proto != "" {
+		env["QUESTDB_PROTOCOL"] = c.proto
+	}
 	if c.svc.MemMB > 0 {
 		env["GOMEMLIMIT"] = fmt.Sprintf("%dMiB", c.svc.MemMB*8/10) // ~80% of the limit, as in prod
 	}
@@ -227,9 +272,13 @@ func (sb *sandbox) runOnce(t *testing.T, st *stack, label string) result {
 	}()
 
 	r := result{}
-	r.rows, r.landed, r.ingest = waitLanded(t, start, done)
+	var stalled bool
+	r.rows, r.landed, r.ingest, stalled = waitLanded(t, start, done)
 	r.stats = stop()
 
+	if stalled {
+		r.casualty = "stalled" // keeps it out of the median and sb.want, and stops further runs
+	}
 	if r.ingest.OOMKilled {
 		r.casualty = "ingest OOM"
 	}
@@ -249,17 +298,18 @@ func (sb *sandbox) runOnce(t *testing.T, st *stack, label string) result {
 }
 
 // waitLanded polls the row count every second until ingest has exited and the count has
-// been stable for 10s, returning the count and when it last grew.
-func waitLanded(t *testing.T, start time.Time, done <-chan containers.IngestResult) (int, time.Duration, containers.IngestResult) {
-	const stableFor = 10 * time.Second
+// been stable for 10s, returning the count and when it last grew. It fails the run if no new
+// row lands for 5 min while ingest is still running (a wedged QuestDB stays "running"), and
+// reports that as stalled.
+func waitLanded(t *testing.T, start time.Time, done <-chan containers.IngestResult) (int, time.Duration, containers.IngestResult, bool) {
+	const stableFor, stalledFor = 10 * time.Second, 5 * time.Minute
 	var ing containers.IngestResult
 	exited := false
 	last, lastChange := -1, time.Now()
-	deadline := time.Now().Add(90 * time.Minute)
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	for time.Now().Before(deadline) {
+	for {
 		select {
 		case ing = <-done:
 			exited = true
@@ -268,17 +318,19 @@ func waitLanded(t *testing.T, start time.Time, done <-chan containers.IngestResu
 		}
 		n, err := verification.GetRecordCount()
 		if err != nil {
-			continue // QuestDB busy or briefly unreachable; the deadline bounds this
+			continue // QuestDB busy or briefly unreachable; the stall check bounds this
 		}
 		if n != last {
 			last, lastChange = n, time.Now()
 		}
 		if exited && time.Since(lastChange) >= stableFor {
-			return last, lastChange.Sub(start), ing
+			return last, lastChange.Sub(start), ing, false
+		}
+		if time.Since(lastChange) >= stalledFor {
+			t.Errorf("stalled: no new rows for %v (count %d), ingest still running", stalledFor, last)
+			return last, lastChange.Sub(start), ing, true
 		}
 	}
-	t.Fatalf("rows still changing after 90m (last count %d)", last)
-	return 0, 0, ing
 }
 
 func (r result) row(name string) string {
@@ -300,7 +352,7 @@ func (r result) row(name string) string {
 }
 
 // corpusDir returns IBT_DIR (or the repo corpus). With n > 0 it returns a dir of hardlinks to
-// the n largest files, kept under e2e/ so the Podman VM can mount it.
+// the n largest files, kept under e2e/ (same filesystem as the corpus, and mountable by the Podman VM on macOS).
 func corpusDir(t *testing.T, n int) string {
 	base := os.Getenv("IBT_DIR")
 	if base == "" {
@@ -381,7 +433,7 @@ func profileService(t *testing.T, ctx context.Context, svc *testcontainers.Docke
 			return
 		}
 		defer res.Body.Close()
-		f, err := os.Create(filepath.Join(dir, label+".pprof"))
+		f, err := os.Create(filepath.Join(dir, strings.ReplaceAll(label, "/", "-")+".pprof"))
 		if err != nil {
 			t.Logf("profile %s: %v", label, err)
 			return

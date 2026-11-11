@@ -1,4 +1,4 @@
-.PHONY: build restart logs build-push build-push-dashboard build-push-telemetry e2e-netsim e2e-resources
+.PHONY: build restart logs build-push build-push-dashboard build-push-telemetry e2e-netsim e2e-resources e2e-protocols e2e-images
 
 build:
 	@cd ingest/go && go build -o bin/ingest ./cmd/ingest
@@ -69,3 +69,12 @@ e2e-netsim:
 
 e2e-resources:
 	@cd e2e && E2E_NETSIM=1 go test ./tests -run TestUploadResourceLimits -v -timeout 180m
+
+# QuestDB write protocol sweep (v1, v2, qwp, pgwire) × CPU tiers. Env: PROTOCOLS, IBT_DIR, SUBSET_FILES, RUNS.
+e2e-protocols:
+	@cd e2e && E2E_NETSIM=1 go test ./tests -run TestUploadProtocols -v -timeout 300m
+
+# Prebuilt e2e images, for Docker (its API build lacks BuildKit). Then run e2e targets with E2E_PREBUILT=1.
+e2e-images:
+	@docker build -t iracingservice:latest telemetryService/golang
+	@docker build -t iracing-ingest:e2e ingest/go

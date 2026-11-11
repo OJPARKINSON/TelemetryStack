@@ -8,11 +8,13 @@ import (
 type Repository struct {
 	queries *generated.Queries
 	writers *SenderPool
+	pool    *pgxpool.Pool
 }
 
 func NewRepository(pool *pgxpool.Pool, writers *SenderPool) *Repository {
 	return &Repository{
 		queries: generated.New(pool),
 		writers: writers,
+		pool:    pool,
 	}
 }

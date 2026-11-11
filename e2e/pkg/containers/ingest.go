@@ -22,7 +22,7 @@ type IngestResult struct {
 }
 
 // StartIngest runs the ingest CLI (ingest/go/Dockerfile) against corpusDir, posting through toxiproxy.
-// corpusDir must be absolute and under /Users so the Podman VM can mount it.
+// corpusDir must be absolute (and under /Users on macOS Podman, so the VM can mount it).
 func StartIngest(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork, corpusDir string, res Resources) *testcontainers.DockerContainer {
 	const name = "e2e-ingest"
 	removeContainerByName(ctx, name)
@@ -37,7 +37,7 @@ func StartIngest(t *testing.T, ctx context.Context, nw *testcontainers.DockerNet
 	c, err := testcontainers.Run(
 		ctx,
 		"",
-		testcontainers.WithDockerfile(df),
+		fromSource(df),
 		testcontainers.WithName(name),
 		testcontainers.WithCmd(ingestArgs()...),
 		testcontainers.WithEnv(map[string]string{
