@@ -1,5 +1,5 @@
 import type { FeatureCollection } from "geojson";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 
 import { sectorTicks } from "../../lib/sectorTicks";
 import type { TelemetryDataPoint } from "../../lib/types";
@@ -42,6 +42,7 @@ interface TrackMapProps {
 	sectorRange: [number, number] | null;
 	hoverCoordinates: { lon: number; lat: number } | null;
 	loading: boolean;
+	mapOverlay?: ReactNode; // extra map layers
 }
 
 export function TrackMap({
@@ -51,6 +52,7 @@ export function TrackMap({
 	sectorRange,
 	hoverCoordinates,
 	loading,
+	mapOverlay,
 }: TrackMapProps) {
 	const ticks = useMemo(
 		() => sectorTicks(dataWithGPSCoordinates, sectorStartPct),
@@ -107,6 +109,7 @@ export function TrackMap({
 						styles={mapStyles}
 						zoom={15}
 					>
+						{mapOverlay}
 						<MapRoute
 							coordinates={routeCoordinates}
 							color="#3b82f6"

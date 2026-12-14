@@ -29,7 +29,7 @@ export function SessionTypeSwitch({
 						key={type}
 						to="/$sessionId"
 						params={{ sessionId }}
-						search={{ lapId: 1, type }}
+						search={(prev) => ({ lapId: 1, type, beta: prev.beta })}
 						aria-label={`${label}, ${laps[type]} laps`}
 						aria-current={active === type ? "page" : undefined}
 						className={cn(

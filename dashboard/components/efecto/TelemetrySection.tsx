@@ -31,6 +31,8 @@ interface TelemetrySectionProps {
 	compareLabel?: string;
 	/** First load: keep the full layout and show placeholders inside it. */
 	loading?: boolean;
+	/** Extra map layers, such as the beta track edges. */
+	mapOverlay?: React.ReactNode;
 }
 
 export default function TelemetrySection({
@@ -46,6 +48,7 @@ export default function TelemetrySection({
 	lapLabel,
 	compareData,
 	compareLabel,
+	mapOverlay,
 }: TelemetrySectionProps) {
 	const chartData = useMemo(
 		() =>
@@ -87,6 +90,7 @@ export default function TelemetrySection({
 					sectorRange={sectorRange}
 					hoverCoordinates={hoverCoordinates}
 					loading={loading}
+					mapOverlay={mapOverlay}
 				/>
 				<SectorBar
 					data={dataWithGPSCoordinates}

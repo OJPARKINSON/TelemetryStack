@@ -11,6 +11,7 @@ import { LapTable } from "../../components/efecto/LapTable";
 import { SessionStats } from "../../components/efecto/SessionStats";
 import { SessionTypeSwitch } from "../../components/efecto/SessionTypeSwitch";
 import TelemetrySection from "../../components/efecto/TelemetrySection";
+import { TrackEdges } from "../../components/efecto/TrackEdges";
 import { TrackStatsFooter } from "../../components/efecto/TrackStatsFooter";
 import { useChartHover } from "../../hooks/useChartHover";
 import { usePreloadLap } from "../../hooks/usePreloadLap";
@@ -45,6 +46,7 @@ export const Route = createFileRoute("/$sessionId")({
 		type: SessionType;
 		compareLap?: number;
 		compareType?: SessionType;
+		beta?: boolean;
 	} => {
 		const type = isSessionType(search.type) ? search.type : "RACE";
 		const compareLap = Number(search.compareLap) || undefined;
@@ -58,6 +60,7 @@ export const Route = createFileRoute("/$sessionId")({
 					: isSessionType(search.compareType)
 						? search.compareType
 						: type,
+			beta: search.beta === true || undefined,
 		};
 	},
 });
@@ -65,7 +68,7 @@ export const Route = createFileRoute("/$sessionId")({
 function SessionPage() {
 	const nav = useNavigate();
 	const { sessionId } = Route.useParams();
-	const { lapId, type, compareLap, compareType } = Route.useSearch();
+	const { lapId, type, compareLap, compareType, beta } = Route.useSearch();
 	const { lapsByType, lapsError } = useSessionLaps(sessionId);
 	const laps = lapsByType[type];
 	// A lap this session type doesn't have opens its first lap instead.
@@ -147,6 +150,7 @@ function SessionPage() {
 			compare={compare}
 			compareData={compareData?.dataWithGPSCoordinates ?? undefined}
 			onCompareChange={handleCompareChange}
+			beta={beta}
 		/>
 	);
 }
@@ -184,6 +188,7 @@ interface SessionPageInnerProps {
 	compare: { lap: number; type: SessionType } | undefined;
 	compareData: TelemetryDataPoint[] | undefined;
 	onCompareChange: (value: string) => void;
+	beta: boolean | undefined;
 }
 
 function SessionPageInner({
@@ -200,6 +205,7 @@ function SessionPageInner({
 	compare,
 	compareData,
 	onCompareChange,
+	beta,
 }: SessionPageInnerProps) {
 	const [lapTableOpen, setLapTableOpen] = useState(false);
 	useEffect(() => {
@@ -371,6 +377,7 @@ function SessionPageInner({
 						lapLabel={lapName(type, currentLapId)}
 						compareData={compareData}
 						compareLabel={compare && lapName(compare.type, compare.lap)}
+						mapOverlay={beta && <TrackEdges trackName={trackInfo?.trackName} />}
 					/>
 				</div>
 				<TrackStatsFooter data={data} loading={loading} />
