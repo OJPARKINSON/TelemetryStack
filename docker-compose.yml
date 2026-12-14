@@ -6,7 +6,7 @@ services:
       - no-new-privileges:true
     ports:
       - "80:80"
-      - "443:443"
+      - "8443:443"
       - "8080:8080"
     networks:
       - telemetry-network
@@ -62,7 +62,7 @@ services:
       - "9009:9009"
       - "9003:9003"
     volumes:
-      - questdb-data:/var/lib/questdb
+      - questdb-data:/root/.questdb
       - ./config/questdb.conf:/root/.questdb/conf/server.conf:ro
     environment:
       # Sized for the Raspberry Pi 5 16 GB host. Heap above 1 GB didn't change ingest speed
@@ -70,6 +70,7 @@ services:
       JAVA_OPTS: "-Xmx4g -Xms1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
       QDB_SHARED_WORKER_COUNT: "4" # the Pi 5 has 4 cores
       QDB_HTTP_ENABLED: "true"
+      QDB_HTTP_ALLOWED_HOSTS: "${TAILSCALE_DOMAIN}" # QuestDB rejects unknown Host headers without auth
       QDB_PG_ENABLED: "true"
       QDB_METRICS_ENABLED: "true"
       QDB_LINE_TCP_ENABLED: "true"
