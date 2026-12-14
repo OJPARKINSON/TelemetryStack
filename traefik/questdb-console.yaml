@@ -1,0 +1,24 @@
+# QuestDB's console redirects / to an absolute /index.html, dropping the /questdb prefix.
+# Send the bare prefix straight to index.html; the console's assets and API calls are relative.
+http:
+  routers:
+    questdb-console-root:
+      rule: "Path(`/questdb`) || Path(`/questdb/`)"
+      priority: 1000
+      entryPoints: [web]
+      service: noop@internal
+      middlewares: [questdb-console-index]
+    questdb-console-root-secure:
+      rule: "Host(`{{ env "TAILSCALE_DOMAIN" }}`) && (Path(`/questdb`) || Path(`/questdb/`))"
+      priority: 1000
+      entryPoints: [websecure]
+      service: noop@internal
+      middlewares: [questdb-console-index]
+      tls:
+        certResolver: tailscale
+
+  middlewares:
+    questdb-console-index:
+      redirectRegex:
+        regex: "^(https?://[^/]+)/questdb/?$"
+        replacement: "${1}/questdb/index.html"
