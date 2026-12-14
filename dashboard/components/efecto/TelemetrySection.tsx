@@ -54,6 +54,8 @@ interface TelemetrySectionProps {
 	onMouseLeave: () => void;
 	/** First load: keep the full layout and show placeholders inside it. */
 	loading?: boolean;
+	/** Extra map layers drawn under the lap (beta route). */
+	mapOverlay?: React.ReactNode;
 }
 
 export default function TelemetrySection({
@@ -66,6 +68,7 @@ export default function TelemetrySection({
 	onHover,
 	onMouseLeave,
 	loading = false,
+	mapOverlay,
 }: TelemetrySectionProps) {
 	const sectorStartPct = trackSectorStarts ?? DEFAULT_SECTOR_STARTS;
 	const [activeSector, setActiveSector] = useState<number | null>(null);
@@ -151,6 +154,7 @@ export default function TelemetrySection({
 							styles={mapStyles}
 							zoom={15}
 						>
+							{mapOverlay}
 							<MapRoute
 								coordinates={routeCoordinates}
 								color="#3b82f6"

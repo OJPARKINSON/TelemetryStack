@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SessionIdRouteImport } from './routes/$sessionId'
+import { Route as BetaSessionIdRouteImport } from './routes/beta.$sessionId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +23,40 @@ const SessionIdRoute = SessionIdRouteImport.update({
   path: '/$sessionId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BetaSessionIdRoute = BetaSessionIdRouteImport.update({
+  id: '/beta/$sessionId',
+  path: '/beta/$sessionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$sessionId': typeof SessionIdRoute
+  '/beta/$sessionId': typeof BetaSessionIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$sessionId': typeof SessionIdRoute
+  '/beta/$sessionId': typeof BetaSessionIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$sessionId': typeof SessionIdRoute
+  '/beta/$sessionId': typeof BetaSessionIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$sessionId'
+  fullPaths: '/' | '/$sessionId' | '/beta/$sessionId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/$sessionId'
-  id: '__root__' | '/' | '/$sessionId'
+  to: '/' | '/$sessionId' | '/beta/$sessionId'
+  id: '__root__' | '/' | '/$sessionId' | '/beta/$sessionId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SessionIdRoute: typeof SessionIdRoute
+  BetaSessionIdRoute: typeof BetaSessionIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +75,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SessionIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/beta/$sessionId': {
+      id: '/beta/$sessionId'
+      path: '/beta/$sessionId'
+      fullPath: '/beta/$sessionId'
+      preLoaderRoute: typeof BetaSessionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SessionIdRoute: SessionIdRoute,
+  BetaSessionIdRoute: BetaSessionIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
