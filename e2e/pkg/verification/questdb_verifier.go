@@ -29,7 +29,7 @@ type column struct {
 }
 
 func GetRecordCount() (int, error) {
-	u, err := url.Parse("http://localhost:9002")
+	u, err := url.Parse("http://localhost:19002")
 	if err != nil {
 		return -1, fmt.Errorf("error parsing url: %w", err)
 	}
@@ -68,7 +68,7 @@ func GetRecordCount() (int, error) {
 }
 
 func TunicateTable() error {
-	u, err := url.Parse("http://localhost:9002")
+	u, err := url.Parse("http://localhost:19002")
 	if err != nil {
 		return fmt.Errorf("error parsing url: %w", err)
 	}

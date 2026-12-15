@@ -1,0 +1,1579 @@
+/*+*****************************************************************************
+ *     ___                  _   ____  ____
+ *    / _ \ _   _  ___  ___| |_|  _ \| __ )
+ *   | | | | | | |/ _ \/ __| __| | | |  _ \
+ *   | |_| | |_| |  __/\__ \ |_| |_| | |_) |
+ *    \__\_\\__,_|\___||___/\__|____/|____/
+ *
+ *  Copyright (c) 2014-2019 Appsicle
+ *  Copyright (c) 2019-2026 QuestDB
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ ******************************************************************************/
+
+package questdb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// qwpSfDefaultSenderId is used when sf_dir is set but sender_id is
+// not. Single-sender deployments get zero-config; multi-sender
+// users must override per spec.
+const qwpSfDefaultSenderId = "default"
+
+// qwpSfDefaultMaxBytes is the default per-segment cap. Mirrors
+// Java's 4 MiB.
+const qwpSfDefaultMaxBytes int64 = 4 * 1024 * 1024
+
+// qwpSfTestAfterEngineCreateHook injects a construction failure after the
+// engine owns its manager and slot lock. Production leaves it nil.
+var qwpSfTestAfterEngineCreateHook atomic.Pointer[func() error]
+
+// qwpSfDefaultMaxTotalBytes is the default total cap when sf_dir
+// is set. Mirrors Java's 10 GiB SF default.
+const qwpSfDefaultMaxTotalBytes int64 = 10 * 1024 * 1024 * 1024
+
+// qwpSfDefaultMemoryMaxTotalBytes is the default total cap when
+// sf_dir is empty (memory mode cursor). Mirrors Java's 128 MiB
+// memory-mode default.
+const qwpSfDefaultMemoryMaxTotalBytes int64 = 128 * 1024 * 1024
+
+// qwpSfDefaultCloseFlushTimeout mirrors Java's 5-second default.
+const qwpSfDefaultCloseFlushTimeout = 5 * time.Second
+
+// qwpCursorMode reports whether the sender is wired to the cursor
+// engine + send loop. Memory mode (the only mode in this PR's
+// initial cut) returns false.
+func (s *qwpLineSender) qwpCursorMode() bool {
+	return s.cursorEngine != nil
+}
+
+// newQwpCursorLineSender constructs a sender that publishes its
+// flushed batches into the supplied cursor engine. The send loop
+// (already started) is responsible for transmitting frames and
+// processing ACKs; the sender itself never opens a WebSocket
+// connection. Used by the SF (`sf_dir=...`) and — eventually —
+// memory-mode cursor paths.
+//
+// The caller retains ownership of the engine and send loop until
+// Close, at which point the sender takes responsibility for
+// draining + closing them in order. Reusing an engine across
+// senders is not supported.
+//
+// closeFlushTimeout bounds Close's wait for the engine's ackedFsn
+// to catch up to publishedFsn. 0 or negative means "fast close"
+// (skip the drain — pending data lives on disk and will be replayed
+// on the next sender start in SF mode, or is lost in memory mode).
+func newQwpCursorLineSender(
+	autoFlushRows int,
+	autoFlushInterval time.Duration,
+	autoFlushBytes int,
+	maxBufSize int,
+	cursorEngine *qwpSfCursorEngine,
+	cursorSendLoop *qwpSfSendLoop,
+	closeFlushTimeout time.Duration,
+) (*qwpLineSender, error) {
+	if cursorEngine == nil || cursorSendLoop == nil {
+		return nil, errors.New("qwp/cursor: engine and send loop must be non-nil")
+	}
+	s := &qwpLineSender{
+		tableBuffers:      make(map[string]*qwpTableBuffer),
+		globalSymbols:     make(map[string]int32),
+		maxSentSymbolId:   -1,
+		batchMaxSymbolId:  -1,
+		autoFlushRows:     autoFlushRows,
+		autoFlushInterval: autoFlushInterval,
+		autoFlushBytes:    autoFlushBytes,
+		maxBufSize:        maxBufSize,
+		closeTimeout:      closeFlushTimeout,
+		cursorEngine:      cursorEngine,
+		cursorSendLoop:    cursorSendLoop,
+	}
+	// Record the per-segment frame cap (constant for the sender's
+	// lifetime) so the byte-trigger clamp and the flush-time drop guard
+	// bound batches to what a single segment can actually hold.
+	s.maxFrameBytes = cursorEngine.engineMaxFrameBytes()
+	s.wireDeltaDict(cursorEngine)
+	// Seed effectiveAutoFlushBytes via the same clamp the transport-swap
+	// callback applies, with no transport yet (server cap unknown). With
+	// no server cap this yields min(autoFlushBytes, maxFrameBytes*9/10),
+	// already segment-safe before the first connect. Covers the test
+	// paths that build a sender directly without wiring the callback, and
+	// the window in the conf-driven paths between construction and the
+	// callback install; those then refine the server-cap term via
+	// applyServerBatchSizeLimit using the connected transport's cap.
+	s.applyServerBatchSizeLimit(nil)
+	// Single encoder slot is enough — the cursor engine takes a copy
+	// of the bytes via tryAppend, so the encoder buffer can be reused
+	// immediately. No double-buffering needed here.
+	s.encoder.wb.preallocate(qwpDefaultMicrobatchBufSize)
+	return s, nil
+}
+
+// newQwpCursorLineSenderFromConf wires a cursor-mode sender from the
+// parsed config. Handles BOTH memory mode (sf_dir empty → RAM-backed
+// cursor engine) and store-and-forward (sf_dir set → mmapped on-disk
+// segments). Resolves the mode-specific defaults, builds the cursor
+// engine + send loop with the shared multi-host failover plumbing
+// (host tracker, endpoint factory, initial-connect mode, reconnect
+// budgets), runs the initial connect (optionally with
+// retry-on-failure), and returns a sender ready for the user.
+//
+// Owns the cursor engine and the send loop; both are torn down on
+// sender.Close.
+func newQwpCursorLineSenderFromConf(ctx context.Context, conf *lineSenderConfig, opts qwpTransportOpts) (result LineSender, retErr error) {
+	// Resolve defaults. memMode (no sf_dir) selects a RAM-backed cursor
+	// engine (empty slot path) and the smaller memory-mode total-bytes
+	// ceiling; everything else — including the multi-host failover
+	// plumbing below — is shared with store-and-forward.
+	memMode := conf.sfDir == ""
+	senderId := conf.senderId
+	if senderId == "" {
+		senderId = qwpSfDefaultSenderId
+	}
+	sfMaxSegmentBytes := conf.sfMaxSegmentBytes
+	if sfMaxSegmentBytes <= 0 {
+		sfMaxSegmentBytes = qwpSfDefaultMaxBytes
+	}
+	sfMaxTotalBytes := conf.sfMaxTotalBytes
+	if sfMaxTotalBytes <= 0 {
+		sfMaxTotalBytes = qwpSfDefaultMaxTotalBytes
+		if memMode {
+			sfMaxTotalBytes = qwpSfDefaultMemoryMaxTotalBytes
+		}
+	}
+	if sfMaxTotalBytes < sfMaxSegmentBytes {
+		// Caught earlier in sanitizeQwpConf, but defend in depth
+		// since defaults could in principle skew this.
+		return nil, fmt.Errorf("sf_max_total_bytes (%d) must be >= sf_max_segment_bytes (%d)",
+			sfMaxTotalBytes, sfMaxSegmentBytes)
+	}
+	appendDeadline := time.Duration(conf.sfAppendDeadlineMillis) * time.Millisecond
+	if appendDeadline <= 0 {
+		appendDeadline = qwpSfEngineDefaultAppendDeadline
+	}
+	reconnectMaxDuration := time.Duration(conf.reconnectMaxDurationMillis) * time.Millisecond
+	if reconnectMaxDuration <= 0 {
+		reconnectMaxDuration = qwpSfDefaultReconnectMaxDuration
+	}
+	reconnectInitialBackoff := time.Duration(conf.reconnectInitialBackoffMillis) * time.Millisecond
+	if reconnectInitialBackoff <= 0 {
+		reconnectInitialBackoff = qwpSfDefaultReconnectInitialBackoff
+	}
+	reconnectMaxBackoff := time.Duration(conf.reconnectMaxBackoffMillis) * time.Millisecond
+	if reconnectMaxBackoff <= 0 {
+		reconnectMaxBackoff = qwpSfDefaultReconnectMaxBackoff
+	}
+	closeFlushTimeout := qwpSfDefaultCloseFlushTimeout
+	if conf.closeFlushTimeoutSet {
+		// User explicitly set the value. <= 0 means "fast close".
+		closeFlushTimeout = time.Duration(conf.closeFlushTimeoutMillis) * time.Millisecond
+	}
+
+	// Slot path = <sfDir>/<senderId>/. Empty in memory mode → the
+	// cursor engine allocates RAM-backed segments instead of opening
+	// mmapped files under the slot directory.
+	slotPath := ""
+	if !memMode {
+		slotPath = filepath.Join(conf.sfDir, senderId)
+	}
+
+	// Build the cursor engine first — it owns the slot lock and on-disk
+	// recovery.
+	engine, err := qwpSfNewCursorEngineWithOptions(slotPath, sfMaxSegmentBytes, sfMaxTotalBytes, appendDeadline, qwpSfEngineOpenOptions{
+		logger:            conf.logger,
+		recoverForeground: true,
+		revalidate:        conf.sfOpenRevalidate,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The engine holds the slot flock, mappings and side-file descriptors from
+	// here on. Install one construction obligation before acquiring the send
+	// loop, sender and drainer-pool resources below. It runs for every error and
+	// panic path; only the success return disarms it.
+	engineOwnedHere := true
+	var builtSender *qwpLineSender
+	var builtLoop *qwpSfSendLoop
+	defer func() {
+		if !engineOwnedHere {
+			return
+		}
+		r := recover()
+		var stack []byte
+		if r != nil {
+			// Capture the originating stack before running cleanup. Any cleanup
+			// fault is contained by its own phase guard and cannot replace it.
+			stack = debug.Stack()
+		}
+		// A slot that recovery refused is already preserved under its
+		// quarantine name. With no sender returned, the error is the only place
+		// left to name that destination.
+		quarantined := engine.engineQuarantinedSlotPath()
+		var cleanupErr error
+		var reporter closeLifecycleReporter
+		if builtSender == nil && builtLoop != nil {
+			// No producer rows exist yet. Transfer the acquired loop/engine to
+			// the same shutdown owner used by a fully constructed sender.
+			builtSender = &qwpLineSender{cursorEngine: engine, cursorSendLoop: builtLoop}
+		}
+		if builtSender != nil {
+			cleanupErr = builtSender.Close(ctx)
+			if !builtSender.closeCompleted() {
+				reporter = builtSender
+			}
+		} else {
+			engineErr := engine.engineClose()
+			cleanupErr = qwpAppendCloseError(cleanupErr, engineErr)
+			if !engine.engineCloseCompleted() {
+				reporter = &qwpSfBuildCleanupError{
+					cause:  errors.New("qwp/sf: construction cleanup pending"),
+					engine: engine,
+				}
+			}
+		}
+
+		if r == nil {
+			retErr = qwpAppendCloseError(retErr, cleanupErr)
+			if retErr == nil {
+				retErr = errors.New("qwp/sf: sender construction did not complete")
+			}
+			// Inside the cleanup wrapper, so cleanupResult keeps naming the
+			// destination while cleanup is still pending.
+			if quarantined != "" {
+				retErr = &qwpSfQuarantineError{destination: quarantined, cause: retErr}
+			}
+			if reporter != nil {
+				retErr = &qwpSenderBuildCleanupError{cause: retErr, cleanup: reporter}
+			}
+			result = nil
+			return
+		}
+		panicCause := r
+		if cleanupErr != nil {
+			panicCause = fmt.Errorf("%v; cleanup also failed: %w", r, cleanupErr)
+		}
+		if quarantined != "" {
+			panicCause = fmt.Errorf("%v [preserved at %s]", panicCause, quarantined)
+		}
+		// Let the caller check all cleanup after the panic. This includes
+		// memory-only senders and work on other senders' saved data, not just
+		// this sender's disk files.
+		if reporter != nil {
+			panic(qwpSfBuildPanic{cause: panicCause, stack: stack, reporter: reporter})
+		}
+		panic(fmt.Errorf("qwp: sender construction panicked: %v\n%s", panicCause, stack))
+	}()
+	if hook := qwpSfTestAfterEngineCreateHook.Load(); hook != nil {
+		if hookErr := (*hook)(); hookErr != nil {
+			return nil, hookErr
+		}
+	}
+
+	// Failover plumbing (failover.md §2 / §13.6). The tracker is
+	// shared across every caller drawing from this addr= list: the
+	// foreground I/O loop, the initial-connect-sync path, and each
+	// orphan drainer spawned below. Per-caller `previousIdx` slots
+	// (§2.3) live on the qwpSfSendLoop instances, not on the tracker
+	// — mid-stream demotes stay scoped to their loop while PickNext
+	// classifications inform every caller on the next walk.
+	scheme := "ws"
+	if conf.tlsMode != tlsDisabled {
+		scheme = "wss"
+	}
+	// The ingress endpoint never sends SERVER_INFO and the client never
+	// expects one (per the wire spec, ingress is role- and zone-blind);
+	// role/zone-aware endpoint selection is egress-only. Pass "" for
+	// clientZone and qwpTargetAny for the role filter so every reachable
+	// host binds regardless of the configured zone=/target=. Both hints
+	// are accepted at config time but inert on ingest; the server's
+	// 421 + X-QuestDB-Role upgrade reject keeps writes off replicas
+	// (see qwp_sf_round_walk.go).
+	tracker := newQwpHostTracker(len(conf.endpoints), "", qwpTargetAny)
+	factory := qwpSfBuildEndpointFactory(conf.endpoints, scheme, opts, conf.dumpWriter)
+	connectFactory := engine.trackConnectCleanup(factory)
+
+	// Initial connect — three modes:
+	//   - InitialConnectOff:   one single-round walk through every
+	//                          configured endpoint, terminal if all
+	//                          fail (no inter-round retry).
+	//   - InitialConnectSync:  retry-with-backoff on the calling goroutine.
+	//   - InitialConnectAsync: skip the dial here; the I/O goroutine
+	//                          dials in-band on its first iteration.
+	//                          The producer experiences backpressure
+	//                          (engineAppendBlocking spins) until the
+	//                          wire comes up.
+	var (
+		transport       *qwpTransport
+		initialBoundIdx = -1
+	)
+	switch conf.initialConnectMode {
+	case InitialConnectSync:
+		transport, initialBoundIdx, err = qwpSfConnectWithRetry(ctx, connectFactory, tracker,
+			reconnectMaxDuration, reconnectInitialBackoff, reconnectMaxBackoff, true, nil)
+	case InitialConnectAsync:
+		transport = nil
+	default: // InitialConnectOff
+		// Single-round walk through every configured endpoint — no
+		// inter-host backoff, no retry across rounds. Mirrors Java's
+		// QwpWebSocketSender.buildAndConnect (failover.md §1.2 /
+		// §4.2): multi-host config gets a full sweep on initial
+		// connect, but only one sweep. Use initial_connect_retry for
+		// retry-with-backoff across multiple sweeps.
+		walkStart := time.Now()
+		rr := qwpSfRunSingleRound(ctx, nil, qwpSfRoundWalkParams{
+			Factory:                 connectFactory,
+			Tracker:                 tracker,
+			Endpoints:               conf.endpoints,
+			DurableMismatchTerminal: true,
+		}, -1)
+		switch {
+		case rr.Transport != nil:
+			transport = rr.Transport
+			initialBoundIdx = rr.Idx
+		case rr.Terminal != nil:
+			err = fmt.Errorf("qwp/sf: WebSocket upgrade failed (won't retry): %w", rr.Terminal)
+		case rr.Cancelled != nil:
+			err = rr.Cancelled
+		default:
+			// Round exhausted: every endpoint dialed without binding.
+			err = fmt.Errorf("qwp/sf: initial connect failed; %w",
+				buildExhaustedError(tracker, conf.endpoints,
+					time.Since(walkStart), rr.Attempts, rr.LastError))
+		}
+	}
+	if err != nil {
+		// A terminal durable-ack mismatch on the InitialConnectOff / Sync
+		// connect paths arrives as a plain error (Off wraps rr.Terminal in
+		// fmt.Errorf; Sync via qwpSfConnectWithRetry). Upgrade it to the typed
+		// *SenderError of category PROTOCOL_VIOLATION that WithRequestDurableAck
+		// and QwpDurableAckMismatchError document — the async reconnect path
+		// already latches this via connectWithBackoff. The underlying
+		// *QwpDurableAckMismatchError is preserved as the SenderError cause, so
+		// errors.As reaches either type.
+		var mismatch *QwpDurableAckMismatchError
+		if errors.As(err, &mismatch) {
+			err = qwpSfUpgradeFailureSE(
+				engine.engineAckedFsn()+1, engine.enginePublishedFsn(), mismatch)
+		}
+		return nil, err
+	}
+
+	loop := qwpSfNewSendLoop(engine, transport, factory,
+		qwpSfDefaultParkInterval,
+		reconnectMaxDuration, reconnectInitialBackoff, reconnectMaxBackoff)
+	builtLoop = loop
+	if hook := qwpTestAfterSendLoopBuiltHook.Load(); hook != nil {
+		(*hook)()
+	}
+	loop.logger = qwpEffectiveLogger(conf.logger)
+	loop.sendLoopSetHostTracker(tracker, initialBoundIdx)
+	engine.engineSetReconnectStatusGetter(loop.sendLoopReconnectStatus)
+	engine.engineSetTerminalErrorGetter(loop.sendLoopCheckError)
+	// Wire the user-configured server-error API knobs (Phase 5)
+	// before sendLoopStart so they're visible from the receiver
+	// goroutine the moment it starts. When the caller registered no handler
+	// or listener, install the loud default bound to the configured logger
+	// (native-client "silence is forbidden") rather than leaving the
+	// dispatcher's slog.Default()-only fallback.
+	resolver := &qwpSfPolicyResolver{
+		resolver: conf.errorPolicyResolver,
+		perCat:   conf.errorPolicyPerCat,
+		global:   conf.errorPolicyGlobal,
+		logger:   loop.logger,
+	}
+	loop.sendLoopSetPolicyResolver(resolver)
+	errorHandler := conf.errorHandler
+	if errorHandler == nil {
+		errorHandler = newDefaultSenderErrorHandler(loop.logger)
+	}
+	loop.sendLoopSetErrorHandler(errorHandler, conf.errorInboxCapacity)
+	loop.sendLoopSetEndpoints(conf.endpoints)
+	connectionListener := conf.connectionListener
+	if connectionListener == nil {
+		connectionListener = newDefaultSenderConnectionListener(loop.logger)
+	}
+	loop.sendLoopSetConnectionListener(connectionListener, conf.connectionListenerInboxCapacity)
+	durableKeepalive := qwpDurableAckKeepaliveDefault
+	if conf.durableAckKeepaliveMillisSet {
+		durableKeepalive = time.Duration(conf.durableAckKeepaliveMillis) * time.Millisecond
+	}
+	loop.sendLoopSetDurableAck(conf.requestDurableAck, durableKeepalive, true)
+	loop.sendLoopSetMaxFrameRejections(conf.maxFrameRejections)
+	// The progress inbox has no dedicated sizing knob; give it the shared
+	// dispatcher default rather than borrowing error_inbox_capacity, which
+	// users tune for error bursts, not the (coalescing) progress stream.
+	loop.sendLoopSetProgressHandler(conf.progressHandler, qwpSfDefaultErrorInboxCapacity)
+
+	s, err := newQwpCursorLineSender(
+		conf.autoFlushRows,
+		conf.autoFlushInterval,
+		conf.autoFlushBytes,
+		conf.maxBufSize,
+		engine, loop,
+		closeFlushTimeout,
+	)
+	if err != nil {
+		return nil, err
+	}
+	// The sender owns the engine and the send loop now, so the guard above
+	// switches to closing it rather than the bare engine. The work still ahead
+	// -- the byte-trigger clamp and the one-shot CONNECTED, which reaches a
+	// user listener -- runs under that guard too.
+	builtSender = s
+	s.fileNameLimit = conf.fileNameLimit
+	// Pre-size the encoder buffer for the microbatch role: the cursor
+	// engine copies each frame on append so one encoder slot suffices,
+	// but a large auto_flush_bytes warrants a bigger initial buffer to
+	// avoid repeated grows on the hot path. The qwpDefaultMicrobatchBufSize
+	// (1 MB) floor was already applied in newQwpCursorLineSender.
+	if conf.autoFlushBytes*2 > qwpDefaultMicrobatchBufSize {
+		s.encoder.wb.preallocate(conf.autoFlushBytes * 2)
+	}
+	// Seed the byte-trigger clamp from the initial transport (the
+	// sync-connect branches above populated loop.transport; the
+	// async branch leaves it nil and the first reconnect callback
+	// will refresh) and install the swap callback so every
+	// subsequent connect re-applies the clamp. Both happen before
+	// sendLoopStart so the I/O goroutine sees the installed
+	// callback on the very first swap.
+	loop.sendLoopSetOnTransportSwap(s.applyServerBatchSizeLimit)
+	if hook := qwpTestAfterSenderBuiltHook.Load(); hook != nil {
+		(*hook)()
+	}
+	s.applyServerBatchSizeLimit(loop.transport.Load())
+	// Sync/Off connected synchronously at construction (transport != nil);
+	// fire the one-shot CONNECTED now that the sender is fully built, so a
+	// construction failure above never leaves a listener believing a sender
+	// connected that never came back. The async path (transport == nil) fires
+	// CONNECTED from connectWithBackoff instead.
+	if transport != nil {
+		loop.emitInitialConnected(initialBoundIdx)
+	}
+	loop.sendLoopStart()
+
+	// With drain_orphans=on, look in <sf_dir>/* for data left by other senders
+	// that the server has not confirmed. Start a background drainer for each
+	// directory, running at most max_background_drainers at once. Write .failed
+	// only when future attempts should skip that directory; local I/O errors
+	// and internal panics are handled separately.
+	//
+	// At this point, s holds the engine and send loop. The failure handler above
+	// also closes any drainer pool stored on s. An error or panic here must not
+	// forget that work or start its cleanup twice.
+	if conf.drainOrphans {
+		maxDrainers := conf.maxBackgroundDrainers
+		if maxDrainers <= 0 {
+			maxDrainers = 4 // matches Java default
+		}
+		ownSlot := filepath.Base(slotPath)
+		// Exclude this sender's own slot always, plus any slot the pool fences
+		// off as a live in-range sibling (Hazard G); nil fence on standalone.
+		orphans := qwpSfScanOrphansWithLogger(conf.sfDir, func(name string) bool {
+			return name == ownSlot ||
+				(conf.orphanDrainExclude != nil && conf.orphanDrainExclude(name))
+		}, loop.logger)
+		if len(orphans) > 0 {
+			pool := qwpSfNewDrainerPool(maxDrainers)
+			// Publish the pool onto the sender before submitting any
+			// drainers. A panic mid-loop then still routes through the
+			// deferred closeCursor, whose drainerPoolClose() reaches the
+			// pool and shuts down the drainers already submitted; leaving
+			// the assignment past the loop would strand those goroutines
+			// and their connections.
+			pool.logger = loop.logger
+			s.drainerPool = pool
+			// Drainer dials get a finite default TCP-connect deadline when
+			// connect_timeout is unset: a black-holed SYN would otherwise
+			// ride the OS connect timeout on a goroutine only pool close can
+			// unwind. The foreground factory keeps the untimed default.
+			drainerFactory := factory
+			if opts.connectTimeoutMs <= 0 {
+				drainerOpts := opts
+				drainerOpts.connectTimeoutMs = qwpSfDrainerDefaultConnectTimeoutMs
+				drainerFactory = qwpSfBuildEndpointFactory(
+					conf.endpoints, scheme, drainerOpts, conf.dumpWriter)
+			}
+			for _, orphan := range orphans {
+				drainer := qwpSfNewOrphanDrainer(
+					orphan,
+					sfMaxSegmentBytes, sfMaxTotalBytes,
+					drainerFactory,
+					tracker,
+					reconnectMaxDuration, reconnectInitialBackoff, reconnectMaxBackoff,
+				)
+				// Set before submit (which starts the goroutine). A durable-ack
+				// sender's drainers must also trim only on STATUS_DURABLE_ACK,
+				// and every drainer resolves server rejections through this
+				// sender's error policy.
+				drainer.durableAckMode = conf.requestDurableAck
+				drainer.durableKeepalive = durableKeepalive
+				drainer.maxFrameRejections = conf.maxFrameRejections
+				drainer.policyResolver = resolver
+				drainer.logger = loop.logger
+				drainer.listener = conf.backgroundDrainerListener
+				if err := pool.drainerPoolSubmit(ctx, drainer); err != nil {
+					return nil, err
+				}
+				if hook := qwpTestAfterOrphanSubmitHook.Load(); hook != nil {
+					(*hook)(s)
+				}
+			}
+		}
+	}
+
+	engineOwnedHere = false
+	return s, nil
+}
+
+// qwpSfBuildReconnectFactory returns a factory that dials the given
+// address with the given options on each call. Used by drainers and
+// legacy single-host paths; the idx parameter is accepted for
+// signature symmetry with qwpSfBuildEndpointFactory and ignored.
+func qwpSfBuildReconnectFactory(address string, opts qwpTransportOpts, dumpWriter io.Writer) qwpSfReconnectFactory {
+	return func(ctx context.Context, _ int) (*qwpTransport, error) {
+		return qwpSfConnectTransport(ctx, address, opts, dumpWriter)
+	}
+}
+
+// qwpSfBuildEndpointFactory returns a factory that dials the
+// endpoint at the supplied idx. Used by the foreground SF loop's
+// round-walk, where PickNext selects the host. Out-of-range idx
+// returns an explicit error so a tracker bug surfaces loudly rather
+// than dialing a random peer.
+func qwpSfBuildEndpointFactory(endpoints []qwpEndpoint, scheme string, opts qwpTransportOpts, dumpWriter io.Writer) qwpSfReconnectFactory {
+	return func(ctx context.Context, idx int) (*qwpTransport, error) {
+		if idx < 0 || idx >= len(endpoints) {
+			return nil, fmt.Errorf("qwp/sf: endpoint index %d out of range [0, %d)",
+				idx, len(endpoints))
+		}
+		wsURL := scheme + "://" + endpoints[idx].String()
+		return qwpSfConnectTransport(ctx, wsURL, opts, dumpWriter)
+	}
+}
+
+// flushCursor is the explicit-Flush() wire path. It shares
+// encoding and the (non-blocking, no-ACK-wait) engine append with
+// auto-flush via enqueueCursor, then eagerly surfaces any wire
+// failure observed during the append window so a terminal error
+// reaches the producer immediately instead of on its next call.
+// Mirrors Java: flushAndGetSequence() = flushPendingRows() +
+// checkError() — flush() never waits for ACK; ACKs are async.
+// Callers wanting
+// server-ACK confirmation pair FlushAndGetSequence with
+// AwaitAckedFsn.
+//
+// A successful enqueue resets the table buffers BEFORE the eager
+// error check. Once enqueueCursor returns nil the rows are sealed in
+// a segment (an FSN is assigned, the frame is queued for replay), so
+// they are no longer pending. The eager check can still return an
+// error — a HALT latched by a PREVIOUS batch in the window between
+// enqueueCursor's own pre-append check and this one — and that error
+// is for an already-published batch. Resetting first keeps those rows
+// from being retained: re-sending them after the documented
+// close+rebuild recovery would double-write the batch once the SF
+// slot replays the sealed frame. Mirrors Java flushPendingRows
+// resetting before checkError() throws.
+func (s *qwpLineSender) flushCursor(ctx context.Context) error {
+	if err := s.enqueueCursor(ctx); err != nil {
+		return err
+	}
+	s.resetAfterFlush()
+	return s.cursorSendLoop.sendLoopCheckError()
+}
+
+// symbolDeltaBaseline is the encoder's maxSentId argument: the id below which
+// the server already holds every dictionary entry. It is the producer's
+// monotonic sent watermark, so a frame carries only ids above it.
+func (s *qwpLineSender) symbolDeltaBaseline() int {
+	return s.maxSentSymbolId
+}
+
+// persistNewSymbols write-ahead persists the symbols a frame introduces
+// ([maxSentSymbolId+1 .. batchMaxSymbolId]) to the slot's .symbol-dict BEFORE
+// the frame is published, so a recovered / orphan-drained slot can rebuild the
+// dictionary the delta frame references. No-op in memory mode and when the
+// frame introduces no symbols. Not fsync'd here: the segment manager makes the
+// file durable before a trim deletes the frames that carry the same ids.
+func (s *qwpLineSender) persistNewSymbols() error {
+	if s.persistedSymbolDict == nil {
+		return nil
+	}
+	// Start from what is actually on disk, not maxSentSymbolId: an append that
+	// succeeds while the following engine append fails leaves maxSentSymbolId
+	// behind the persisted count, and re-deriving the range from it would
+	// re-append the same symbols. Entry position is the symbol id, so duplicates
+	// would misalign every later id on recovery.
+	from := s.persistedSymbolDict.size()
+	to := s.batchMaxSymbolId
+	if to < from {
+		return nil
+	}
+	if err := s.persistedSymbolDict.appendSymbols(s.globalSymbolList[from : to+1]); err != nil {
+		// The side-file could not grow (disk full, quota, or an I/O fault).
+		// The frame was not published, so the caller still holds its rows
+		// and a later flush retries them as the same delta. The failed write
+		// is untrusted tail, which the retry's append truncates first.
+		if errors.Is(err, ErrSfDurability) {
+			return qwpSfDurabilityError("persist symbol dictionary",
+				s.persistedSymbolDict.path, err)
+		}
+		return qwpSfSymbolDictLimitInconsistency(err)
+	}
+	return nil
+}
+
+// wireDeltaDict hands the producer the engine's dictionary side-file (nil in
+// memory mode). For a slot recovered from disk it also refills the global
+// dictionary from what the engine rebuilt out of the side-file and the
+// surviving frames, so new symbols get ids above the recovered ones and the
+// delta baseline starts there too.
+func (s *qwpLineSender) wireDeltaDict(engine *qwpSfCursorEngine) {
+	s.persistedSymbolDict = engine.enginePersistedSymbolDict()
+	if engine.engineWasRecoveredFromDisk() {
+		s.seedSymbolDictFromRecovered(engine.engineRecoveredSymbols())
+	}
+}
+
+// seedSymbolDictFromRecovered refills the producer's dictionary from the
+// id-ordered symbol list the engine rebuilt during recovery (the side-file's
+// trusted prefix plus whatever the surviving frames add).
+func (s *qwpLineSender) seedSymbolDictFromRecovered(symbols []string) {
+	for _, name := range symbols {
+		id := int32(len(s.globalSymbolList))
+		s.globalSymbolList = append(s.globalSymbolList, name)
+		s.globalSymbols[name] = id
+		s.symbolDictBound += qwpSfSymbolDictEntryBound(name)
+	}
+	s.maxSentSymbolId = len(s.globalSymbolList) - 1
+}
+
+// enqueueCursor encodes the pending rows as one QWP frame and appends it to
+// the cursor engine. It does NOT wait for the server ACK (flush() never waits;
+// ACKs are async) — the frame is durable once appended (in-RAM for memory
+// mode, on-disk for SF) and the send loop drains + replays it in the
+// background. Shared by the auto-flush trigger and by flushCursor (explicit
+// Flush()), so the user goroutine is never blocked on a server round-trip.
+//
+// Schema-side: every table block carries its full inline column definitions,
+// so schemas replay correctly against any fresh server connection with no
+// producer-side registry. Symbol-side: the dict is delta-encoded from
+// symbolDeltaBaseline(), the sent watermark, so only new ids go out, with a
+// send-loop catch-up frame re-registering the whole dictionary on reconnect.
+// In SF mode the new ids are persisted before the append so recovery /
+// orphan-drain can rebuild them.
+func (s *qwpLineSender) enqueueCursor(ctx context.Context) error {
+	if err := s.cursorSendLoop.sendLoopCheckError(); err != nil {
+		return err
+	}
+	tables, err := s.buildTableEncodeInfo()
+	if err != nil {
+		// The only error here is "too many tables in one batch": the
+		// wire encodes the table count as a uint16, so this fails
+		// identically on every retry. Like an irreducible over-cap table
+		// in the per-table split below, retaining the rows would re-fail
+		// forever and wedge the sender; drop them with a typed error
+		// naming the count so the sender stays usable.
+		droppedRows := s.pendingRowCount
+		s.resetAfterFlush()
+		return fmt.Errorf("%w [droppedRows=%d]", err, droppedRows)
+	}
+	if len(tables) == 0 {
+		return nil
+	}
+	encoded := s.encoder.encodeMultiTableWithDeltaDict(
+		tables,
+		s.globalSymbolList,
+		s.symbolDeltaBaseline(),
+		s.batchMaxSymbolId,
+	)
+	// Flush-time cap check. The per-row guard in atWithTimestamp bounds
+	// individual rows, but the schema and dict-delta bytes the encoder
+	// adds at message-build time can push a batch of legitimately-sized
+	// rows past a wire cap — the server-advertised batch cap
+	// (serverMaxBatchSize) or the per-segment frame cap (maxFrameBytes,
+	// the largest payload one cursor segment holds). A combined frame
+	// over either cap cannot go out as-is: the server answers
+	// ws-close[1009 Message Too Big] and the engine can never append a
+	// frame larger than one segment.
+	//
+	// Such a frame is not doomed when it overruns only because it
+	// aggregates many tables: enqueueCursorSplit re-encodes each table as
+	// its own self-sufficient frame and appends every table that fits on
+	// its own, dropping only a table that is individually over-cap.
+	// Mirrors Java QwpWebSocketSender.flushPendingRows ->
+	// flushPendingRowsSplit.
+	if kind, _ := s.frameCapExceeded(len(encoded)); kind != qwpFrameCapNone {
+		return s.enqueueCursorSplit(ctx, tables)
+	}
+	if err := s.persistNewSymbols(); err != nil {
+		return err
+	}
+	if _, err := s.cursorEngine.engineAppendBlocking(ctx, encoded); err != nil {
+		return err
+	}
+	if s.batchMaxSymbolId > s.maxSentSymbolId {
+		s.maxSentSymbolId = s.batchMaxSymbolId
+	}
+	return nil
+}
+
+// qwpFrameCapKind identifies which wire cap an encoded frame overruns.
+// Both caps treat a non-positive limit as "no limit".
+type qwpFrameCapKind int
+
+const (
+	qwpFrameCapNone    qwpFrameCapKind = iota // fits every active cap
+	qwpFrameCapServer                         // over the server-advertised batch cap
+	qwpFrameCapSegment                        // over the per-segment frame cap
+)
+
+// frameCapExceeded reports which wire cap, if any, an encoded frame of
+// frameLen bytes overruns. The server-advertised batch cap
+// (serverMaxBatchSize) is checked before the per-segment frame cap
+// (maxFrameBytes) so its diagnostics win when both bind; an appendable
+// frame must satisfy both. Returns (qwpFrameCapNone, 0) when the frame
+// fits. No allocation — safe on the flush hot path.
+func (s *qwpLineSender) frameCapExceeded(frameLen int) (qwpFrameCapKind, int64) {
+	if cap := int64(s.serverMaxBatchSize.Load()); cap > 0 && int64(frameLen) > cap {
+		return qwpFrameCapServer, cap
+	}
+	if s.maxFrameBytes > 0 && int64(frameLen) > s.maxFrameBytes {
+		return qwpFrameCapSegment, s.maxFrameBytes
+	}
+	return qwpFrameCapNone, 0
+}
+
+// enqueueCursorSplit is enqueueCursor's over-cap fallback: it re-encodes
+// each pending table as its own single-table frame and appends every table
+// whose frame fits a wire cap. A combined frame that overruns a cap only
+// because it aggregates many tables flushes in full this way — one frame per
+// table. Only a table whose own frame is still over-cap is irreducible:
+// re-encoding it on the next flush would fail identically forever and wedge
+// the sender, so its rows are dropped and named in a typed error while every
+// other table goes out. Mirrors Java QwpWebSocketSender.flushPendingRowsSplit.
+//
+// Each frame carries its full inline schema. The symbol dict follows the same
+// delta rule as enqueueCursor (symbolDeltaBaseline): the first appended frame
+// ships the batch's new ids and advances the sent watermark, so later frames
+// carry an empty delta referencing ids that frame already registered. The
+// baseline MUST advance per-frame here, not once at the end — otherwise every
+// per-table frame would re-ship the whole batch delta.
+//
+// The retain-on-error contract holds per table: a table is reset only
+// once its frame is in a segment, so a transient engineAppendBlocking
+// failure (ring full + wire stalled, or ctx cancelled) retains the table
+// that failed and every table after it for the next flush, without
+// re-sending the tables already appended.
+func (s *qwpLineSender) enqueueCursorSplit(ctx context.Context, tables []*qwpTableBuffer) error {
+	var (
+		appended    int
+		droppedRows int
+		oversize    []string
+		worstKind   qwpFrameCapKind
+		worstCap    int64
+		worstSize   int
+		txErr       error
+	)
+	for _, tb := range tables {
+		if tb.rowCount == 0 {
+			continue
+		}
+		frame := s.encoder.encodeTableWithDeltaDict(
+			tb, s.globalSymbolList, s.symbolDeltaBaseline(), s.batchMaxSymbolId)
+		if kind, capVal := s.frameCapExceeded(len(frame)); kind != qwpFrameCapNone {
+			// Irreducible: a single table over the cap can never be sent.
+			// Drop it; the other tables are unaffected.
+			oversize = append(oversize, tb.tableName)
+			droppedRows += tb.rowCount
+			if len(frame) > worstSize {
+				worstKind, worstCap, worstSize = kind, capVal, len(frame)
+			}
+			tb.reset()
+			continue
+		}
+		if err := s.persistNewSymbols(); err != nil {
+			txErr = err
+			break
+		}
+		if _, err := s.cursorEngine.engineAppendBlocking(ctx, frame); err != nil {
+			// Transient: retain this table and the unprocessed tail for
+			// the next flush. Tables already appended stay reset so they
+			// are not re-sent.
+			txErr = err
+			break
+		}
+		// Advance the sent watermark per-frame so the next per-table frame's
+		// delta starts above the ids this one just registered.
+		if s.batchMaxSymbolId > s.maxSentSymbolId {
+			s.maxSentSymbolId = s.batchMaxSymbolId
+		}
+		appended++
+		tb.reset()
+	}
+
+	if txErr != nil {
+		// Retain-on-error: the failed and not-yet-reached tables still
+		// hold their rows. Bring the aggregate counters back in line with
+		// the surviving buffers; the caller must not reset on error.
+		s.recomputePendingFromBuffers()
+		// Any table already dropped for being irreducibly over-cap was reset
+		// before this transient failure, so its rows will not reappear on the
+		// retry the transient error invites. Join the typed drop error so that
+		// notification is surfaced now rather than silently lost.
+		if len(oversize) > 0 {
+			return errors.Join(
+				s.oversizeTableError(worstKind, worstCap, worstSize, oversize, droppedRows),
+				txErr)
+		}
+		return txErr
+	}
+
+	// Every table was appended or dropped, so all buffers are empty.
+	// Resetting here (rather than leaving it to the caller, as the
+	// single-frame success path does) keeps the producer counters
+	// consistent with the emptied buffers even when an irreducible-table
+	// error is returned or a caller skips its own post-flush reset.
+	s.resetAfterFlush()
+	if len(oversize) > 0 {
+		return s.oversizeTableError(worstKind, worstCap, worstSize, oversize, droppedRows)
+	}
+	return nil
+}
+
+// recomputePendingFromBuffers rebuilds the aggregate pending-row and
+// pending-byte counters from the table buffers, the source of truth.
+// Used after a partial flush — a per-table split that stopped on a
+// transient append failure — where some buffers were reset and others
+// still hold rows. The designated-timestamp cache is dropped so the next
+// row re-resolves it against whichever table buffer survives.
+func (s *qwpLineSender) recomputePendingFromBuffers() {
+	rows, bytes := 0, 0
+	// dirtyTables is the source of truth for what can hold rows: a
+	// split flush resets some entries (rowCount 0, contributing
+	// nothing) and retains the rest; both stay listed.
+	for _, tb := range s.dirtyTables {
+		rows += tb.rowCount
+		bytes += tb.approxDataSize()
+	}
+	s.pendingRowCount = rows
+	s.pendingBytes = bytes
+	s.cachedDesignatedTs = nil
+}
+
+// oversizeTableError builds the typed error returned when the per-table
+// split dropped one or more individually-over-cap tables. It names the
+// binding cap of the largest dropped frame, lists the dropped tables,
+// and reports the total dropped row count.
+func (s *qwpLineSender) oversizeTableError(kind qwpFrameCapKind, capVal int64, msgSize int, tables []string, droppedRows int) error {
+	switch kind {
+	case qwpFrameCapServer:
+		return fmt.Errorf(
+			"qwp: batch too large for server batch cap, even split per table [oversizeTables=%v, messageSize=%d, serverMaxBatchSize=%d, droppedRows=%d]",
+			tables, msgSize, capVal, droppedRows)
+	default: // qwpFrameCapSegment
+		return fmt.Errorf(
+			"qwp: batch too large to fit one cursor segment, even split per table [oversizeTables=%v, messageSize=%d, maxFrameBytes=%d, droppedRows=%d]; send fewer rows per flush (or raise sf_max_segment_bytes)",
+			tables, msgSize, capVal, droppedRows)
+	}
+}
+
+// buildTableEncodeInfo collects non-empty tables for encoding.
+// Every table block carries its full inline column definitions. There
+// is no schema-change detection and no per-connection schema registry
+// on the client side — matching the c-questdb-client live path.
+// Mirrors the Java client's "self-sufficient frames" contract (Java
+// spec #14): every replayed frame must stand alone against a fresh
+// server connection, so the cursor wire path always carries the
+// schema in full.
+func (s *qwpLineSender) buildTableEncodeInfo() ([]*qwpTableBuffer, error) {
+	s.encodeInfoBuf = s.encodeInfoBuf[:0]
+	// Only dirtyTables can hold rows. The rowCount==0 skip still
+	// matters: a buffer can be dirty-but-empty (a cancelled row, or a
+	// per-table reset mid-split that left it listed).
+	for _, tb := range s.dirtyTables {
+		if tb.rowCount == 0 {
+			continue
+		}
+		if len(s.encodeInfoBuf) == qwpMaxTablesPerBatch {
+			return nil, fmt.Errorf(
+				"qwp: too many tables in one batch: exceeded %d",
+				qwpMaxTablesPerBatch,
+			)
+		}
+		s.encodeInfoBuf = append(s.encodeInfoBuf, tb)
+	}
+	return s.encodeInfoBuf, nil
+}
+
+// qwpSenderShutdown owns the staged producer state after public Close. Only
+// its worker writes err; closing done publishes the result to observers.
+type qwpSenderShutdown struct {
+	done chan struct{}
+	err  error
+}
+
+var qwpFailedSenders struct {
+	sync.Mutex
+	items []*qwpLineSender
+}
+
+func (s *qwpLineSender) startShutdown(ctx context.Context) error {
+	op := &qwpSenderShutdown{done: make(chan struct{})}
+	s.shutdown.Store(op)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				op.err = fmt.Errorf("%w: sender shutdown panicked: %v\n%s", ErrCleanupFailed, r, debug.Stack())
+				qwpFailedSenders.Lock()
+				qwpFailedSenders.items = append(qwpFailedSenders.items, s)
+				qwpFailedSenders.Unlock()
+			}
+			// Logging is a notification, not a resource-completion barrier.
+			close(op.done)
+			if op.err != nil {
+				slot := ""
+				if s.cursorEngine != nil {
+					slot = s.cursorEngine.engineSfDir()
+				}
+				qwpEffectiveLogger(s.cursorEngine.engineLogger()).Error("qwp: sender shutdown failed",
+					"slot", slot, "error", op.err)
+			}
+		}()
+		// Caller cancellation cannot cancel publication or restart the drain
+		// budget. The engine still enforces its finite append deadline.
+		op.err = s.closeCursor(context.Background())
+	}()
+	select {
+	case <-op.done:
+		return op.err
+	default:
+	}
+	select {
+	case <-op.done:
+		return op.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// closeCursor runs inside owned sender shutdown. It attempts staged-row
+// publication, optionally waits for ACKs, joins I/O, and asks the engine and
+// drainer pool to close. Errors from these phases are accumulated.
+//
+// closeTimeout bounds only the ACK wait; zero disables that wait, not staged
+// publication or cleanup. An ACK timeout remains an error after resources are
+// released. SF can recover rows already published into its log; it cannot
+// recover unpublished rows, and memory mode has no restart recovery.
+func (s *qwpLineSender) closeCursor(ctx context.Context) (firstErr error) {
+	// Capture and install the last cleanup obligation before entering any
+	// faultable phase. Drainers stop last, preserving the intended overlap with
+	// foreground teardown, but no engine-close outcome can skip their shutdown.
+	drainerPool := s.drainerPool
+	logger := s.cursorEngine.engineLogger()
+	if drainerPool != nil {
+		defer func() {
+			drainerErr := closeDrainerPoolGuarded(drainerPool)
+			if drainerErr != nil {
+				qwpEffectiveLogger(logger).Error("qwp/sf: drainer pool close failed", "error", drainerErr)
+			}
+			firstErr = qwpAppendCloseError(firstErr, drainerErr)
+		}()
+	}
+	firstErr = s.closeCursorDrainGuarded(ctx)
+	s.closeDeliveryErr = firstErr
+	var failure error
+	if errors.Is(firstErr, ErrCleanupFailed) {
+		failure = firstErr
+	}
+	firstErr = qwpAppendCloseError(firstErr, s.cursorEngine.engineCloseWithCause(failure))
+	return firstErr
+}
+
+// qwpAppendCloseError keeps the earliest user-facing failure first while
+// retaining every later cleanup failure for errors.Is/errors.As and diagnostic
+// text. Avoid wrapping the common one-error case.
+func qwpAppendCloseError(firstErr, laterErr error) error {
+	if firstErr == nil {
+		return laterErr
+	}
+	if laterErr == nil {
+		return firstErr
+	}
+	return errors.Join(firstErr, laterErr)
+}
+
+// qwpRunCleanupPhaseGuarded is the common continuation boundary for teardown
+// stacks outside closeCursor. Recovering inside the callback invocation lets
+// the owning function call the next phase; one outer recover could only return.
+func qwpRunCleanupPhaseGuarded(name string, fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = &qwpCleanupPanicError{phase: name, cause: r, stack: debug.Stack()}
+		}
+	}()
+	return fn()
+}
+
+type qwpCleanupPanicError struct {
+	phase string
+	cause any
+	stack []byte
+}
+
+func (e *qwpCleanupPanicError) Unwrap() error { return ErrCleanupFailed }
+
+func (e *qwpCleanupPanicError) Error() string {
+	return fmt.Sprintf("qwp: %s cleanup panicked: %v\n%s", e.phase, e.cause, e.stack)
+}
+
+// closeDrainerPoolGuarded is the final closeCursor phase boundary. The pool
+// installs its own cancellation defer before any faultable work, so recovering
+// here cannot leave blocking drainer I/O without a cancellation signal.
+func closeDrainerPoolGuarded(pool *qwpSfDrainerPool) (err error) {
+	if pool == nil {
+		return nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = &qwpCleanupPanicError{phase: "drainer pool close", cause: r, stack: debug.Stack()}
+		}
+	}()
+	pool.drainerPoolClose()
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	return pool.cleanupErr
+}
+
+// closeCursorDrainGuarded encodes the pending rows and waits for the drain,
+// converting a panic in either into the returned error so closeCursor still
+// reaches the send-loop stop and the engine teardown.
+func (s *qwpLineSender) closeCursorDrainGuarded(ctx context.Context) (firstErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log unconditionally: a latched fluent-API error already occupies
+			// firstErr in the common case, and a fault here would otherwise
+			// leave no record at all.
+			err := &qwpCleanupPanicError{phase: "close drain", cause: r, stack: debug.Stack()}
+			qwpEffectiveLogger(s.cursorEngine.engineLogger()).Error("qwp: close drain panicked", "error", err)
+			firstErr = errors.Join(firstErr, err)
+		}
+	}()
+	if hook := qwpTestCloseDrainHook.Load(); hook != nil {
+		(*hook)()
+	}
+	// This worker exclusively owns producer state. Unfinished rows were never
+	// submitted; completed rows still get one finite publication attempt even
+	// if validation failed on a later row or the ACK wait is disabled.
+	firstErr = s.lastErr
+	s.lastErr = nil
+	if s.hasTable {
+		if s.currentTable != nil {
+			s.currentTable.cancelRow()
+		}
+		s.hasTable = false
+		s.currentTable = nil
+		s.cachedDesignatedTs = nil
+	}
+	if s.pendingRowCount > 0 {
+		if err := s.enqueueCursor(ctx); err != nil {
+			// These rows were not necessarily saved. Preserve the publication
+			// error even when an earlier validation error also needs reporting.
+			firstErr = qwpAppendCloseError(firstErr, err)
+		} else {
+			s.resetAfterFlush()
+		}
+	}
+	if s.closeTimeout > 0 {
+		firstErr = qwpAppendCloseError(firstErr, s.waitCursorDrain(ctx))
+	}
+	return firstErr
+}
+
+// qwpTestCloseDrainHook fires at the top of the guarded drain phase. Test seam
+// only: it lets a test fault that phase and assert the teardown below it still
+// runs. Nil in production.
+var qwpTestCloseDrainHook atomic.Pointer[func()]
+
+// qwpTestAfterSendLoopBuiltHook fires once the send loop exists but before the
+// sender does. Test seam only: it reaches the window where a fault must release
+// the loop's transport and dispatchers as well as the engine. Nil in production.
+var qwpTestAfterSendLoopBuiltHook atomic.Pointer[func()]
+
+// qwpTestAfterSenderBuiltHook fires once the sender exists but before
+// construction returns it. Test seam only: it reaches the other unwind branch,
+// where the sender itself is the cleanup reporter. Nil in production.
+var qwpTestAfterSenderBuiltHook atomic.Pointer[func()]
+
+// Tests can cancel construction after the sender accepts work on another
+// sender's saved data. That work must still be tracked until cleanup finishes.
+var qwpTestAfterOrphanSubmitHook atomic.Pointer[func(*qwpLineSender)]
+
+// qwpTestCloseSendLoopHook fires after sendLoopClose has published its stop and
+// cancellation signals but before it joins the I/O goroutine. Test seam only:
+// it reaches the state where joining is not proven without leaking a live,
+// uncancelled goroutine. Nil in production.
+var qwpTestCloseSendLoopHook atomic.Pointer[func()]
+
+// closeCompleted checks cleanup of this sender's memory or files and any
+// background drainers it started or queued. A returned Close call does not
+// prove that all of these resources have been released.
+func (s *qwpLineSender) closeCompleted() bool {
+	if s == nil {
+		return true
+	}
+	if op := s.shutdown.Load(); op != nil {
+		select {
+		case <-op.done:
+			if errors.Is(op.err, ErrCleanupFailed) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return (s.cursorEngine == nil || s.cursorEngine.engineCloseCompleted()) &&
+		(s.drainerPool == nil || s.drainerPool.cleanupCompleted())
+}
+
+// qwpSfBuildPanic carries a construction panic and a way to check cleanup of
+// the engine it left behind. Code catching the panic can then keep the pool
+// slot reserved until cleanup finishes. If cleanup cannot safely continue,
+// the slot stays reserved.
+type qwpSfBuildPanic struct {
+	cause    any
+	stack    []byte
+	reporter closeLifecycleReporter
+}
+
+// String renders the original cause and the stack where it happened, so the
+// runtime prints something readable if this reaches a caller that does not
+// unwrap it.
+func (p qwpSfBuildPanic) String() string {
+	return fmt.Sprintf("qwp: sender construction panicked: %v\n%s", p.cause, p.stack)
+}
+
+// If construction fails, keep a way to check all of the sender's cleanup.
+// Checking only its own engine would miss background drainers it started or queued.
+type qwpSenderBuildCleanupError struct {
+	cause   error
+	cleanup closeLifecycleReporter
+}
+
+func (e *qwpSenderBuildCleanupError) Error() string        { return e.cause.Error() }
+func (e *qwpSenderBuildCleanupError) Unwrap() error        { return e.cause }
+func (e *qwpSenderBuildCleanupError) closeCompleted() bool { return e.cleanup.closeCompleted() }
+
+// While cleanup is unfinished, the result includes the construction cause.
+// After it finishes, the result is the reporter's own: delivery errors and
+// unrecovered cleanup errors remain, and a clean release leaves nothing.
+func (e *qwpSenderBuildCleanupError) cleanupResult() error {
+	var live error
+	if reporter, ok := e.cleanup.(interface{ cleanupResult() error }); ok {
+		live = reporter.cleanupResult()
+	}
+	if e.closeCompleted() {
+		return live
+	}
+	return errors.Join(e.cause, live)
+}
+func (e *qwpSenderBuildCleanupError) cleanupFailure() error {
+	if err := e.cleanupResult(); errors.Is(err, ErrCleanupFailed) {
+		return err
+	}
+	return nil
+}
+
+// qwpStandaloneBuildCleanupError exposes unfinished construction cleanup at
+// the public standalone-sender boundary without changing the private build
+// errors used by pools and orphan drainers for lifecycle decisions.
+type qwpStandaloneBuildCleanupError struct {
+	cause           error
+	storeAndForward bool
+}
+
+func (e *qwpStandaloneBuildCleanupError) Error() string { return e.cause.Error() }
+func (e *qwpStandaloneBuildCleanupError) Unwrap() error { return e.cause }
+func (e *qwpStandaloneBuildCleanupError) Is(target error) bool {
+	return target == ErrCleanupPending ||
+		(e.storeAndForward && target == ErrSfCleanupPending)
+}
+
+func qwpExposeStandaloneBuildCleanup(err error, storeAndForward bool) error {
+	if err == nil {
+		return nil
+	}
+	var cleanup closeLifecycleReporter
+	if !errors.As(err, &cleanup) || cleanup.closeCompleted() {
+		return err
+	}
+	return &qwpStandaloneBuildCleanupError{cause: err, storeAndForward: storeAndForward}
+}
+
+type qwpSfBuildCleanupError struct {
+	cause  error
+	engine *qwpSfCursorEngine
+}
+
+func (e *qwpSfBuildCleanupError) Error() string { return e.cause.Error() }
+func (e *qwpSfBuildCleanupError) Unwrap() error { return e.cause }
+func (e *qwpSfBuildCleanupError) closeCompleted() bool {
+	return e.engine.engineCloseCompleted()
+}
+
+func (e *qwpSfBuildCleanupError) cleanupFailure() error { return e.engine.cleanupFailure() }
+
+// While the slot is held, the result includes the construction cause and the
+// engine's current cleanup error. After release, the result is the engine's
+// alone: empty when release succeeded, or the unrecovered cleanup error when
+// one remains.
+func (e *qwpSfBuildCleanupError) cleanupResult() error {
+	live := e.engine.cleanupResult()
+	if e.engine != nil && e.closeCompleted() {
+		return live
+	}
+	return errors.Join(e.cause, live)
+}
+
+func (s *qwpLineSender) cleanupResult() error {
+	if s == nil {
+		return nil
+	}
+	var closeErr error
+	if op := s.shutdown.Load(); op != nil {
+		select {
+		case <-op.done:
+			if errors.Is(op.err, ErrCleanupFailed) {
+				closeErr = op.err
+			}
+		default:
+			return nil
+		}
+	}
+	// Close can return a permanent error while other cleanup is still running.
+	// Include any later errors from the engine or background drainers too.
+	var drainerErr error
+	if s.drainerPool != nil {
+		drainerErr = s.drainerPool.cleanupResult()
+	}
+	return errors.Join(closeErr, s.closeDeliveryErr, s.cursorEngine.cleanupResult(), drainerErr)
+}
+
+func (s *qwpLineSender) cleanupFailure() error {
+	if s == nil {
+		return nil
+	}
+	if op := s.shutdown.Load(); op != nil {
+		select {
+		case <-op.done:
+			if errors.Is(op.err, ErrCleanupFailed) {
+				return op.err
+			}
+		default:
+		}
+	}
+	if err := s.cleanupResult(); errors.Is(err, ErrCleanupFailed) {
+		return err
+	}
+	return nil
+}
+func qwpSfCloseEngineAfterBuildFailure(engine *qwpSfCursorEngine, cause error) error {
+	closeErr := engine.engineClose()
+	if !engine.engineCloseCompleted() {
+		// Report the cleanup error as well as the construction error, so the
+		// caller knows why files or the slot lock may still be held.
+		return &qwpSfBuildCleanupError{cause: cause, engine: engine}
+	}
+	if closeErr != nil {
+		return errors.Join(cause, closeErr)
+	}
+	return cause
+}
+
+// waitCursorDrain waits for the server to acknowledge all published frames
+// (ackedFsn >= publishedFsn), unless the send loop fails, ctx is cancelled, or
+// closeFlushTimeout expires. A timeout error includes both frame numbers and
+// the number of batches still waiting for acknowledgement.
+//
+// closeCursor keeps the error but continues shutdown. It must still wait for
+// the send loop and manager to stop before releasing resources they can use.
+// Like Java's QwpWebSocketSender.drainOnClose, it reports the timeout so callers
+// who only call Close know that some data may not have reached the server.
+func (s *qwpLineSender) waitCursorDrain(ctx context.Context) error {
+	deadline := time.Now().Add(s.closeTimeout)
+	timer := time.NewTimer(s.closeTimeout)
+	defer timer.Stop()
+	const pollInterval = 5 * time.Millisecond
+	tick := time.NewTicker(pollInterval)
+	defer tick.Stop()
+	for {
+		if s.cursorEngine.engineAckedFsn() >= s.cursorEngine.enginePublishedFsn() {
+			return nil
+		}
+		if err := s.cursorSendLoop.sendLoopCheckError(); err != nil {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return s.drainTimeoutError()
+		}
+		select {
+		case <-tick.C:
+		case <-timer.C:
+			return s.drainTimeoutError()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// drainTimeoutError builds the close-drain timeout error. Snapshot
+// publishedFsn first so the (target - acked) count cannot go
+// negative under a concurrent ACK that lands between the two reads.
+func (s *qwpLineSender) drainTimeoutError() error {
+	target := s.cursorEngine.enginePublishedFsn()
+	acked := s.cursorEngine.engineAckedFsn()
+	return fmt.Errorf(
+		"qwp/cursor: close drain timed out after %s [publishedFsn=%d, ackedFsn=%d] - server did not acknowledge %d pending batches; data may be lost (use a larger close_flush_timeout or smaller batches)",
+		s.closeTimeout, target, acked, target-acked,
+	)
+}
+
+// AckedFsn implements QwpSender.AckedFsn.
+func (s *qwpLineSender) AckedFsn() int64 {
+	return s.cursorEngine.engineAckedFsn()
+}
+
+// hasUnackedRows reports whether the engine holds published rows the server has
+// not yet acknowledged. The pool uses it to keep an idle memory-mode slot alive
+// through a transient outage instead of reaping (and destroying) its in-RAM rows.
+func (s *qwpLineSender) hasUnackedRows() bool {
+	return s.cursorEngine.enginePublishedFsn() > s.cursorEngine.engineAckedFsn()
+}
+
+// publishedFsn returns the highest FSN the engine has published. The pool
+// reads it when it lends the sender and when the sender comes back, to learn
+// whether the lease queued rows. It is one atomic load.
+func (s *qwpLineSender) publishedFsn() int64 {
+	return s.cursorEngine.enginePublishedFsn()
+}
+
+// AwaitAckedFsn implements QwpSender.AwaitAckedFsn. This is the
+// server-ACK confirmation primitive: Flush never blocks on ACKs
+// (Java decision #1), so callers wanting delivery confirmation pair
+// FlushAndGetSequence's returned FSN with this. It blocks until an ACK
+// advances ackedFsn to target — woken directly by the send loop's
+// ack-notify channel rather than a poll, so confirmation latency
+// tracks the ACK itself — or until the send loop dies, the sender is
+// closed, or ctx fires. Send-loop terminal errors surface
+// synchronously so the caller can distinguish "still in flight" from
+// "permanently failed".
+func (s *qwpLineSender) AwaitAckedFsn(ctx context.Context, target int64) error {
+	if s.closed.Load() {
+		return errClosedSenderFlush
+	}
+	for {
+		// Subscribe before sampling ackedFsn: acknowledge stores the new
+		// FSN before it closes this channel, so an ACK that lands between
+		// the sample below and the blocking select still wakes us.
+		ackCh := s.cursorEngine.engineAckNotify()
+		if s.cursorEngine.engineAckedFsn() >= target {
+			return nil
+		}
+		if err := s.cursorSendLoop.sendLoopCheckError(); err != nil {
+			return err
+		}
+		if s.closed.Load() {
+			// Concurrent Close() stopped the send loop, so ackedFsn is
+			// frozen and will never advance. Re-check once in case the
+			// ACK landed between the read above and this load; otherwise
+			// fail fast rather than wait until ctx fires.
+			if s.cursorEngine.engineAckedFsn() >= target {
+				return nil
+			}
+			return errClosedSenderFlush
+		}
+		select {
+		case <-ackCh:
+			// ackedFsn advanced — loop and re-test target.
+		case <-s.cursorSendLoop.sendLoopDone():
+			// The send loop exited: a HALT latched a terminal error or
+			// Close() tore it down, so ackedFsn is now frozen. A final
+			// ACK may have landed in the same instant, so re-test target
+			// before reporting the terminal error or closed state.
+			if s.cursorEngine.engineAckedFsn() >= target {
+				return nil
+			}
+			if err := s.cursorSendLoop.sendLoopCheckError(); err != nil {
+				return err
+			}
+			return errClosedSenderFlush
+		case <-ctx.Done():
+			if s.cursorEngine.engineAckedFsn() >= target {
+				return nil
+			}
+			return ctx.Err()
+		}
+	}
+}
+
+// LastTerminalError implements QwpSender.LastTerminalError.
+func (s *qwpLineSender) LastTerminalError() *SenderError {
+	if s.cursorSendLoop == nil {
+		return nil
+	}
+	return s.cursorSendLoop.sendLoopLastTerminalServerError()
+}
+
+// terminallyFailed reports whether the background send loop has latched a
+// terminal error and exited. Unlike LastTerminalError (typed server HALTs only)
+// this also covers the untyped transport/segment-fault paths (recordFatal), so
+// it is the complete "this connection is poisoned" signal — the qwpLineSender
+// analogue of QwpQueryClient.terminalError. It never reports true during a
+// normal transient reconnect: lastError is latched only on the loop's terminal
+// exit and is never cleared. The pool uses it to discard a slot poisoned by a
+// background HALT instead of leaking it to the next borrower or recycling
+// it after a benign producer error.
+func (s *qwpLineSender) terminallyFailed() bool {
+	return s.cursorSendLoop != nil && s.cursorSendLoop.sendLoopCheckError() != nil
+}
+
+// TotalServerErrors implements QwpSender.TotalServerErrors.
+func (s *qwpLineSender) TotalServerErrors() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalServerErrors()
+}
+
+// DroppedErrorNotifications implements QwpSender.DroppedErrorNotifications.
+func (s *qwpLineSender) DroppedErrorNotifications() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopDispatcher().droppedNotifications()
+}
+
+// DroppedConnectionNotifications implements QwpSender.DroppedConnectionNotifications.
+func (s *qwpLineSender) DroppedConnectionNotifications() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopConnDispatcher().droppedNotifications()
+}
+
+// TotalErrorNotificationsDelivered implements
+// QwpSender.TotalErrorNotificationsDelivered.
+func (s *qwpLineSender) TotalErrorNotificationsDelivered() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopDispatcher().totalDelivered()
+}
+
+// TotalReconnectAttempts implements QwpSender.TotalReconnectAttempts.
+func (s *qwpLineSender) TotalReconnectAttempts() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalReconnectAttempts()
+}
+
+// TotalReconnectsSucceeded implements QwpSender.TotalReconnectsSucceeded.
+func (s *qwpLineSender) TotalReconnectsSucceeded() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalReconnects()
+}
+
+// TotalFramesReplayed implements QwpSender.TotalFramesReplayed.
+func (s *qwpLineSender) TotalFramesReplayed() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalFramesReplayed()
+}
+
+// TotalDurableAcks implements QwpSender.TotalDurableAcks.
+func (s *qwpLineSender) TotalDurableAcks() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalDurableAcks()
+}
+
+// TotalDurableTrimAdvances implements QwpSender.TotalDurableTrimAdvances.
+func (s *qwpLineSender) TotalDurableTrimAdvances() int64 {
+	if s.cursorSendLoop == nil {
+		return 0
+	}
+	return s.cursorSendLoop.sendLoopTotalDurableTrimAdvances()
+}
+
+// TotalBackpressureStalls implements QwpSender.TotalBackpressureStalls.
+func (s *qwpLineSender) TotalBackpressureStalls() int64 {
+	if s.cursorEngine == nil {
+		return 0
+	}
+	return s.cursorEngine.engineTotalBackpressureStalls()
+}
+
+// SlotLockReleased implements QwpSender.SlotLockReleased.
+func (s *qwpLineSender) SlotLockReleased() bool {
+	// Nothing was ever taken in memory mode, and an engine that has not been
+	// closed still holds what it took.
+	if s == nil || s.cursorEngine == nil || s.cursorEngine.engineSfDir() == "" {
+		return true
+	}
+	if !s.closed.Load() {
+		return false
+	}
+	return s.cursorEngine.engineCloseCompleted()
+}
+
+// QuarantinedSlotPath implements QwpSender.QuarantinedSlotPath.
+func (s *qwpLineSender) QuarantinedSlotPath() string {
+	return s.cursorEngine.engineQuarantinedSlotPath()
+}
+
+// BackgroundDrainers implements QwpSender.BackgroundDrainers.
+func (s *qwpLineSender) BackgroundDrainers() []QwpBackgroundDrainer {
+	if s.drainerPool == nil {
+		return nil
+	}
+	active := s.drainerPool.drainerPoolSnapshot()
+	if len(active) == 0 {
+		return nil
+	}
+	out := make([]QwpBackgroundDrainer, len(active))
+	for i, d := range active {
+		out[i] = QwpBackgroundDrainer{
+			Dir:           d.drainerSlotPath(),
+			FramesPending: d.drainerTargetFsn(),
+			FramesAcked:   d.drainerAckedFsn(),
+			LastError:     d.drainerLastError(),
+			Failed:        d.drainerOutcome() == qwpSfDrainOutcomeFailed,
+		}
+	}
+	return out
+}

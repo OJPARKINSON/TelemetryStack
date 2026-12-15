@@ -117,7 +117,8 @@ func TestUploadResourceLimits(t *testing.T) {
 }
 
 // protocolCases sizes a 6-core / 12-thread host (Ryzen 7600X): every case stays at ≤10 threads and
-// ≤14 GB so other containers on the box (Immich) keep some headroom.
+// ≤14 GB so other containers on the box (Immich) keep some headroom, except max-qdb6 which
+// deliberately uses all 12 threads for short benchmark runs.
 func protocolCases() []tier {
 	cases := []tier{piEquiv}
 	at := func(name string, qdbCPUs, svcCPUs, ingCPUs float64) {
@@ -132,6 +133,14 @@ func protocolCases() []tier {
 	}
 	// The client needs ~2 CPUs at 300k+ rows/s; with 1 it was the bottleneck.
 	at("max", 3, 3, 4)
+	// Short benchmark runs only: every thread on the 6c/12t 7600X, leaving nothing for Immich.
+	// qdb's 3-CPU cap was the ceiling in max; svc idles (6% avg at 0.5 CPU), so it funds qdb.
+	at("max-qdb6", 6, 2, 4)
+	// Balanced 12-thread split: svc peaked at 93% of 2 CPUs in max-qdb6, while qdb used 4.6 of 6.
+	at("max-12", 5, 3, 4)
+	if only := os.Getenv("TIERS"); only != "" { // comma-separated tier names, e.g. TIERS=pi-equiv
+		cases = slices.DeleteFunc(cases, func(c tier) bool { return !slices.Contains(strings.Split(only, ","), c.name) })
+	}
 	return cases
 }
 
@@ -297,7 +306,7 @@ func (sb *sandbox) runOnce(t *testing.T, st *stack, label string) result {
 	return r
 }
 
-// waitLanded polls the row count every second until ingest has exited and the count has
+// waitLanded polls the row count every 200 ms until ingest has exited and the count has
 // been stable for 10s, returning the count and when it last grew. It fails the run if no new
 // row lands for 5 min while ingest is still running (a wedged QuestDB stays "running"), and
 // reports that as stalled.
@@ -307,7 +316,7 @@ func waitLanded(t *testing.T, start time.Time, done <-chan containers.IngestResu
 	exited := false
 	last, lastChange := -1, time.Now()
 
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(200 * time.Millisecond) // runs can be a few seconds at 1M rows/s
 	defer tick.Stop()
 	for {
 		select {

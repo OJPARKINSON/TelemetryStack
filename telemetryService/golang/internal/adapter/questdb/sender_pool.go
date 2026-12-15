@@ -18,22 +18,23 @@ type SenderPool struct {
 	port int
 }
 
-// senderOpts picks the QuestDB write protocol from QUESTDB_PROTOCOL: v1 (default, ILP text over
-// TCP), v2 (ILP over TCP with binary doubles) or qwp (binary columnar over WebSocket on :9000).
-// See learnings/upload-bottleneck.md.
+// senderOpts picks the QuestDB write protocol from QUESTDB_PROTOCOL: qwp (default, binary columnar
+// over WebSocket on :9000), v2 (ILP over TCP with binary doubles) or v1 (ILP text over TCP).
+// QWP lands ~2x v1's rows/s; see learnings/upload-bottleneck.md and learnings/ingest-10x.md.
+// QWP's default 1,000-row auto-flush is kept: disabling it measured slower (ingest-10x.md).
 func senderOpts(host string) []qdb.LineSenderOption {
 	switch p := os.Getenv("QUESTDB_PROTOCOL"); p {
-	case "qwp":
-		return []qdb.LineSenderOption{qdb.WithQwp(), qdb.WithAddress(host + ":9000")}
+	case "v1":
+		return []qdb.LineSenderOption{qdb.WithTcp(), qdb.WithAddress(host + ":9009"),
+			qdb.WithInitBufferSize(2 * 1024 * 1024)}
 	case "v2":
 		return []qdb.LineSenderOption{qdb.WithTcp(), qdb.WithAddress(host + ":9009"),
 			qdb.WithInitBufferSize(2 * 1024 * 1024), qdb.WithProtocolVersion(qdb.ProtocolVersion2)}
 	default:
-		if p != "" && p != "v1" {
-			log.Printf("unknown QUESTDB_PROTOCOL %q, using v1", p)
+		if p != "" && p != "qwp" {
+			log.Printf("unknown QUESTDB_PROTOCOL %q, using qwp", p)
 		}
-		return []qdb.LineSenderOption{qdb.WithTcp(), qdb.WithAddress(host + ":9009"),
-			qdb.WithInitBufferSize(2 * 1024 * 1024)}
+		return []qdb.LineSenderOption{qdb.WithQwp(), qdb.WithAddress(host + ":9000")}
 	}
 }
 

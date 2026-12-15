@@ -33,7 +33,7 @@ func StartTelemetryService(t *testing.T, ctx context.Context, nw *testcontainers
 			"QUESTDB_HOST":     "questdb",
 			"QUESTDB_PORT":     "9000",
 			"SENDER_POOL_SIZE": "60",
-			"QUESTDB_PROTOCOL": os.Getenv("QUESTDB_PROTOCOL"), // v1 (default) | v2 | qwp
+			"QUESTDB_PROTOCOL": os.Getenv("QUESTDB_PROTOCOL"), // qwp (default) | v2 | v1 | pgwire
 		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("Starting to consume tick batches"),

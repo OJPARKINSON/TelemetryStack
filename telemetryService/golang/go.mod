@@ -64,3 +64,5 @@ require (
 	golang.org/x/text v0.39.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
 )
+
+replace github.com/questdb/go-questdb-client/v4 => ./third_party/go-questdb-client
