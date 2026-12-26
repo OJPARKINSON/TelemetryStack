@@ -61,14 +61,14 @@ export default function SessionSelector({ sessions }: SessionSelectorProps) {
 		<div className="flex flex-col">
 			{sessions.map((session) => (
 				<div key={session.session_id} className={ROW_CLASS}>
-					<div className="flex items-center gap-3 flex-1">
-						<div className="w-8 h-8 rounded-md bg-secondary flex items-center justify-center border border-border">
-							<span className="text-foreground text-xs font-semibold">
+					<div className="flex flex-1 items-center gap-3">
+						<div className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-secondary">
+							<span className="font-semibold text-foreground text-xs">
 								{getTrackAbbrev(session.track_name)}
 							</span>
 						</div>
 						<div className="flex flex-col">
-							<span className="text-foreground text-sm font-medium tracking-tight">
+							<span className="font-medium text-foreground text-sm tracking-tight">
 								{session.track_name || "Unknown Track"}
 							</span>
 							<span className="text-muted-foreground text-xs">
@@ -108,8 +108,8 @@ export function SessionSelectorSkeleton({ rows = 12 }: { rows?: number }) {
 					key={i}
 					className={ROW_CLASS}
 				>
-					<div className="flex items-center gap-3 flex-1">
-						<div className="w-8 h-8 rounded-md bg-secondary border border-border animate-pulse" />
+					<div className="flex flex-1 items-center gap-3">
+						<div className="h-8 w-8 animate-pulse rounded-md border border-border bg-secondary" />
 						<div className="flex flex-col">
 							<span className="text-sm">
 								<Bar className="w-24" />

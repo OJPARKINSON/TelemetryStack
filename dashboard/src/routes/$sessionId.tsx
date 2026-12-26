@@ -252,7 +252,7 @@ function SessionPageInner({
 			: `Lap ${lap}`;
 
 	return (
-		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
+		<div className="mx-auto flex min-h-screen w-full flex-col border border-border bg-background">
 			<Header
 				trackName={
 					loading ? undefined : trackInfo?.trackName || "Unknown Track"
@@ -335,12 +335,12 @@ function SessionPageInner({
 				{/* Zero-height anchor: the progress bar overlays content instead of pushing it down */}
 				<div className="relative h-0 w-full">
 					{showLoading && (
-						<div className="absolute inset-x-0 top-0 z-10 h-0.5 bg-border overflow-hidden">
-							<div className="h-full w-1/3 bg-primary animate-slide" />
+						<div className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-border">
+							<div className="h-full w-1/3 animate-slide bg-primary" />
 						</div>
 					)}
 				</div>
-				<div className="flex flex-col flex-1">
+				<div className="flex flex-1 flex-col">
 					<TelemetrySection
 						dataWithGPSCoordinates={data}
 						racingLineData={racingLineData}

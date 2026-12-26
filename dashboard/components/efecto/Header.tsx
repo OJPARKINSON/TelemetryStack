@@ -45,14 +45,14 @@ export const Header = ({
 	};
 
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-3 whitespace-nowrap px-8 py-4 border-b border-border w-full bg-background">
+		<div className="flex w-full flex-wrap items-center justify-between gap-3 whitespace-nowrap border-border border-b bg-background px-8 py-4">
 			<div className="flex items-center gap-6">
 				<Link to="/">
 					<div className="flex items-center gap-2.5">
-						<div className="w-7 h-7 rounded-md bg-primary flex items-center justify-center">
-							<p className="text-primary-foreground text-xs font-bold">iR</p>
+						<div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary">
+							<p className="font-bold text-primary-foreground text-xs">iR</p>
 						</div>
-						<p className="text-foreground text-sm font-medium tracking-tight">
+						<p className="font-medium text-foreground text-sm tracking-tight">
 							Telemetry
 						</p>
 						<p className="text-muted-foreground text-sm">/</p>
@@ -64,13 +64,13 @@ export const Header = ({
 			</div>
 			<div className="flex items-center gap-4">
 				{before}
-				<div className="flex items-center gap-0 rounded-lg border border-border overflow-hidden bg-card">
+				<div className="flex items-center gap-0 overflow-hidden rounded-lg border border-border bg-card">
 					<button
 						type="button"
 						aria-label="Previous lap"
 						onClick={() => prevLap !== undefined && onLapChange(prevLap)}
 						disabled={prevLap === undefined}
-						className="px-2 py-1.5 flex items-center justify-center border-r border-border hover:bg-secondary transition-colors disabled:opacity-30"
+						className="flex items-center justify-center border-border border-r px-2 py-1.5 transition-colors hover:bg-secondary disabled:opacity-30"
 					>
 						<p className="text-muted-foreground text-xs">←</p>
 					</button>
@@ -95,9 +95,9 @@ export const Header = ({
 										e.currentTarget.blur();
 									}
 								}}
-								className="w-[4ch] bg-secondary rounded px-1 py-0.5 border border-border text-foreground text-xs font-mono font-semibold text-center outline-none focus:border-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+								className="w-[4ch] rounded border border-border bg-secondary px-1 py-0.5 text-center font-mono font-semibold text-foreground text-xs outline-none [appearance:textfield] focus:border-primary [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 							/>
-							<p className="text-muted-foreground text-xs font-mono min-w-[4ch]">
+							<p className="min-w-[4ch] font-mono text-muted-foreground text-xs">
 								/ {laps ? (laps.at(-1) ?? 0) : <Bar className="w-[2ch]" />}
 							</p>
 						</div>
@@ -122,15 +122,15 @@ export const Header = ({
 						aria-label="Next lap"
 						onClick={() => nextLap !== undefined && onLapChange(nextLap)}
 						disabled={nextLap === undefined}
-						className="px-2 py-1.5 flex items-center justify-center border-l border-border hover:bg-secondary transition-colors disabled:opacity-30"
+						className="flex items-center justify-center border-border border-l px-2 py-1.5 transition-colors hover:bg-secondary disabled:opacity-30"
 					>
 						<p className="text-muted-foreground text-xs">→</p>
 					</button>
 				</div>
 				{after}
 				<div className="flex items-center gap-2">
-					<div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-					<p className="text-muted-foreground text-xs whitespace-nowrap">
+					<div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+					<p className="whitespace-nowrap text-muted-foreground text-xs">
 						Session #{sessionNum}
 					</p>
 				</div>

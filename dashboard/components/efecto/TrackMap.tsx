@@ -78,26 +78,26 @@ export function TrackMap({
 
 	return (
 		<>
-			<div className="flex items-center justify-between px-6 py-3 border-b border-border">
+			<div className="flex items-center justify-between border-border border-b px-6 py-3">
 				<div className="flex items-center gap-3">
-					<p className="text-foreground text-xs font-medium">Track Map</p>
+					<p className="font-medium text-foreground text-xs">Track Map</p>
 					<div className="h-3 w-px bg-border" />
 					<p className="text-muted-foreground text-xs">Color by speed</p>
 				</div>
 				<div className="flex items-center gap-2">
-					<div className="h-1.5 w-20 rounded-full bg-linear-to-r to-emerald-400 via-yellow-400 from-red-500" />
-					<p className="text-muted-foreground text-xs font-mono">
+					<div className="h-1.5 w-20 rounded-full bg-linear-to-r from-red-500 via-yellow-400 to-emerald-400" />
+					<p className="font-mono text-muted-foreground text-xs">
 						{loading ? <Bar className="w-[2ch]" /> : minSpeed.toFixed(0)}
 					</p>
 					<p className="text-muted-foreground text-xs">—</p>
-					<p className="text-muted-foreground text-xs font-mono">
+					<p className="font-mono text-muted-foreground text-xs">
 						{loading ? <Bar className="w-[3ch]" /> : maxSpeed.toFixed(0)}
 					</p>
 				</div>
 			</div>
-			<div className="flex-1 bg-card relative overflow-hidden min-h-[500px]">
+			<div className="relative min-h-[500px] flex-1 overflow-hidden bg-card">
 				{loading ? (
-					<div className="absolute inset-0 bg-secondary/40 animate-pulse" />
+					<div className="absolute inset-0 animate-pulse bg-secondary/40" />
 				) : dataWithGPSCoordinates[0]?.Lon !== undefined ? (
 					<MapUI
 						center={[
@@ -137,7 +137,7 @@ export function TrackMap({
 						)}
 					</MapUI>
 				) : (
-					<div className="flex items-center justify-center h-full">
+					<div className="flex h-full items-center justify-center">
 						<p className="text-muted-foreground text-sm">
 							No GPS data available
 						</p>

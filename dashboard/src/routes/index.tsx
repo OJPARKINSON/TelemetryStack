@@ -40,18 +40,18 @@ function RouteComponent() {
 	const trackNames = Object.keys(sessionsByTrack);
 
 	return (
-		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
+		<div className="mx-auto flex min-h-screen w-full flex-col border border-border bg-background">
 			{/* Header — matches session page Header component */}
-			<div className="flex items-center justify-between px-8 py-4 border-b border-border w-full bg-background">
+			<div className="flex w-full items-center justify-between border-border border-b bg-background px-8 py-4">
 				<div className="flex items-center gap-6">
 					<Link to="/">
 						<div className="flex items-center gap-2.5">
-							<div className="w-7 h-7 rounded-md bg-primary flex items-center justify-center">
-								<span className="text-primary-foreground text-xs font-bold">
+							<div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary">
+								<span className="font-bold text-primary-foreground text-xs">
 									iR
 								</span>
 							</div>
-							<span className="text-foreground text-sm font-medium tracking-tight">
+							<span className="font-medium text-foreground text-sm tracking-tight">
 								Telemetry
 							</span>
 							<span className="text-muted-foreground text-sm">/</span>
@@ -60,11 +60,11 @@ function RouteComponent() {
 					</Link>
 					{/* Track filter tabs */}
 					{sessions.length > 0 && trackNames.length > 1 && (
-						<div className="flex items-center gap-1 ml-4 max-w-xl overflow-x-auto">
+						<div className="ml-4 flex max-w-xl items-center gap-1 overflow-x-auto">
 							<button
 								type="button"
 								onClick={() => setActiveTrack(null)}
-								className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+								className={`whitespace-nowrap rounded-md px-3 py-1.5 font-medium text-xs transition-colors ${
 									activeTrack === null
 										? "bg-secondary text-foreground"
 										: "text-muted-foreground hover:text-foreground"
@@ -79,7 +79,7 @@ function RouteComponent() {
 									onClick={() =>
 										setActiveTrack(activeTrack === trackName ? null : trackName)
 									}
-									className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+									className={`whitespace-nowrap rounded-md px-3 py-1.5 font-medium text-xs transition-colors ${
 										activeTrack === trackName
 											? "bg-secondary text-foreground"
 											: "text-muted-foreground hover:text-foreground"
@@ -96,7 +96,7 @@ function RouteComponent() {
 
 			{/* Stats row — matches session page StatBox pattern */}
 			{(isLoading || sessions.length > 0) && (
-				<div className="flex items-stretch border-b border-border w-full bg-background">
+				<div className="flex w-full items-stretch border-border border-b bg-background">
 					<StatBox
 						title="Total Sessions"
 						stat={String(sessions.length)}
@@ -129,12 +129,12 @@ function RouteComponent() {
 				) : sessions.length > 0 ? (
 					<SessionSelector sessions={filteredSessions} />
 				) : (
-					<div className="flex-1 flex items-center justify-center p-12">
+					<div className="flex flex-1 items-center justify-center p-12">
 						<div className="text-center">
 							<div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-lg bg-secondary">
 								<div className="h-8 w-8 rounded border-2 border-muted-foreground/30 border-dashed" />
 							</div>
-							<h3 className="mb-2 font-medium text-lg text-foreground">
+							<h3 className="mb-2 font-medium text-foreground text-lg">
 								No sessions found
 							</h3>
 							<p className="text-muted-foreground text-sm">
@@ -147,16 +147,16 @@ function RouteComponent() {
 
 			{/* Footer — matches session page TrackStatsFooter pattern */}
 			{sessions.length > 0 && (
-				<div className="flex items-stretch border-t border-border bg-background">
+				<div className="flex items-stretch border-border border-t bg-background">
 					{trackNames.map((trackName) => (
 						<div
 							key={trackName}
-							className="flex-1 px-6 py-3 border-r border-border last:border-r-0"
+							className="flex-1 border-border border-r px-6 py-3 last:border-r-0"
 						>
-							<p className="text-muted-foreground text-xs mb-0.5">
+							<p className="mb-0.5 text-muted-foreground text-xs">
 								{trackName}
 							</p>
-							<p className="text-foreground text-sm font-mono font-semibold">
+							<p className="font-mono font-semibold text-foreground text-sm">
 								{sessionsByTrack[trackName].length} session
 								{sessionsByTrack[trackName].length !== 1 ? "s" : ""}
 							</p>
@@ -178,7 +178,7 @@ function ConnectionStatus({
 	return (
 		<div className="flex items-center gap-2">
 			<div
-				className={`w-1.5 h-1.5 rounded-full ${isLoading ? "bg-muted-foreground/40 animate-pulse" : failed ? "bg-red-500" : "bg-emerald-500"}`}
+				className={`h-1.5 w-1.5 rounded-full ${isLoading ? "animate-pulse bg-muted-foreground/40" : failed ? "bg-red-500" : "bg-emerald-500"}`}
 			/>
 			{/* Widest label reserves the space so the dot never moves */}
 			<span className="grid text-muted-foreground text-xs">

@@ -106,7 +106,7 @@ export function SectorBar({
 	if (sectors.length === 0) return null;
 
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 py-3 border-t border-border whitespace-nowrap">
+		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 whitespace-nowrap border-border border-t px-6 py-3">
 			<div className="flex flex-wrap items-center">
 				{sectors.map((sector, i) => (
 					<button
@@ -114,14 +114,14 @@ export function SectorBar({
 						key={sectorStartPct[i]}
 						disabled={!sector?.time}
 						onClick={() => onSectorChange(activeSector === i ? null : i)}
-						className={`flex items-center gap-1.5 px-1.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+						className={`flex items-center gap-1.5 rounded-md px-1.5 py-1.5 font-medium text-xs transition-colors ${
 							activeSector === i
-								? "bg-secondary text-foreground border border-border"
+								? "border border-border bg-secondary text-foreground"
 								: "text-muted-foreground enabled:hover:text-foreground"
 						}`}
 					>
 						<span
-							className="w-2 h-2 shrink-0 rounded-full"
+							className="h-2 w-2 shrink-0 rounded-full"
 							style={{
 								backgroundColor: SECTOR_COLORS[i % SECTOR_COLORS.length],
 							}}
@@ -139,11 +139,11 @@ export function SectorBar({
 			</div>
 			<div className="flex items-center gap-4">
 				<div className="flex items-center gap-1.5">
-					<span className="w-4 h-px bg-foreground" />
+					<span className="h-px w-4 bg-foreground" />
 					<span className="text-muted-foreground text-xs">Personal best</span>
 				</div>
 				<div className="flex items-center gap-1.5">
-					<span className="w-4 h-px border-t border-dashed border-muted-foreground" />
+					<span className="h-px w-4 border-muted-foreground border-t border-dashed" />
 					<span className="text-muted-foreground text-xs">Session best</span>
 				</div>
 			</div>

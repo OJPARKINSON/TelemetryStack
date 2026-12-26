@@ -77,9 +77,9 @@ export default function TelemetrySection({
 	const hasData = dataWithGPSCoordinates.length > 0;
 
 	return (
-		<div className="grid grid-cols-2 h-full w-full bg-background">
+		<div className="grid h-full w-full grid-cols-2 bg-background">
 			{/* Left: Track Map */}
-			<div className="flex flex-col border-r border-border flex-1 min-w-0">
+			<div className="flex min-w-0 flex-1 flex-col border-border border-r">
 				<TrackMap
 					dataWithGPSCoordinates={dataWithGPSCoordinates}
 					racingLineData={racingLineData}
@@ -98,7 +98,7 @@ export default function TelemetrySection({
 			</div>
 
 			{/* Right: Telemetry Channels */}
-			<div className="flex flex-col min-w-[400px]">
+			<div className="flex min-w-[400px] flex-col">
 				<ChannelsHeader
 					lapLabel={lapLabel}
 					compareData={compareData}
@@ -125,19 +125,19 @@ export default function TelemetrySection({
 							/>
 						</React.Suspense>
 					) : (
-						<div className="flex items-center justify-center h-64">
+						<div className="flex h-64 items-center justify-center">
 							<p className="text-muted-foreground text-sm">
 								No telemetry data available
 							</p>
 						</div>
 					)}
 				</div>
-				<div className="flex items-center justify-between px-5 py-2 border-t border-border">
-					<p className="text-muted-foreground text-xs font-mono">
+				<div className="flex items-center justify-between border-border border-t px-5 py-2">
+					<p className="font-mono text-muted-foreground text-xs">
 						{(sectorRange?.[0] ?? 0).toFixed(0)}%
 					</p>
 					<p className="text-muted-foreground text-xs">Lap Distance</p>
-					<p className="text-muted-foreground text-xs font-mono">
+					<p className="font-mono text-muted-foreground text-xs">
 						{(sectorRange?.[1] ?? 100).toFixed(0)}%
 					</p>
 				</div>
@@ -160,8 +160,8 @@ function ChannelsHeader({
 	hoveredPoint,
 }: ChannelsHeaderProps) {
 	return (
-		<div className="flex items-center justify-between px-5 py-3 border-b border-border">
-			<p className="text-foreground text-xs font-medium">Channels</p>
+		<div className="flex items-center justify-between border-border border-b px-5 py-3">
+			<p className="font-medium text-foreground text-xs">Channels</p>
 			{compareLabel && (
 				<div className="flex items-center gap-4 text-muted-foreground text-xs">
 					<span className="flex items-center gap-1.5">
@@ -178,7 +178,7 @@ function ChannelsHeader({
 				</div>
 			)}
 			{hoveredPoint && (
-				<p className="text-muted-foreground text-xs font-mono">
+				<p className="font-mono text-muted-foreground text-xs">
 					{hoveredPoint.LapDistPct?.toFixed(1)}% dist ·{" "}
 					{formatLapTime(hoveredPoint.LapCurrentLapTime)}
 				</p>

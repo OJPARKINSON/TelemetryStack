@@ -12,7 +12,7 @@ export function Bar({ className }: { className?: string }) {
 		<span
 			aria-hidden
 			className={cn(
-				"inline-block h-[0.8em] w-16 rounded-sm bg-secondary align-middle animate-pulse",
+				"inline-block h-[0.8em] w-16 animate-pulse rounded-sm bg-secondary align-middle",
 				className,
 			)}
 		/>
@@ -26,7 +26,7 @@ export function TelemetryChartsSkeleton() {
 			{CHART_LANES.map((lane) => (
 				<ChartLane key={lane.channels[0].dataKey} lane={lane}>
 					<div className="h-full p-1.5">
-						<div className="h-full rounded bg-secondary/50 animate-pulse" />
+						<div className="h-full animate-pulse rounded bg-secondary/50" />
 					</div>
 				</ChartLane>
 			))}

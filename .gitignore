@@ -52,7 +52,6 @@ ingest/go/handful_ibt_files/*
 .DS_Store
 **/.env.influxdb-admin-password
 **/.env.influxdb-admin-token
-CLAUDE.md
 **/.env.influxdb-admin-username
 
 # SSL Certificates and keys

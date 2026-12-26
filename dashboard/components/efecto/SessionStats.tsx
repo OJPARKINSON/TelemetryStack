@@ -33,7 +33,7 @@ export function SessionStats({
 	}, [data]);
 
 	return (
-		<div className="flex items-stretch border-b border-border w-full bg-background">
+		<div className="flex w-full items-stretch border-border border-b bg-background">
 			<StatBox
 				title="Lap Time"
 				loading={lapTimeLoading}

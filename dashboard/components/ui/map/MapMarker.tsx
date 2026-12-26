@@ -83,7 +83,6 @@ export function MapMarker({
 	};
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: marker is created once; position/options are synced during render below and handlers go through handlersRef
-	// eslint-disable-next-line react-hooks/exhaustive-deps -- intentional mount-once instance; all reactive values are synced during render or read via handlersRef
 	const marker = useMemo(() => {
 		const markerInstance = new MapLibreGL.Marker({
 			...markerOptions,

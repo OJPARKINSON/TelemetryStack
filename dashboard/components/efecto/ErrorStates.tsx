@@ -64,10 +64,10 @@ export function DatabaseConnectionError({ message }: { message?: string }) {
 							stack to access telemetry data.
 						</p>
 						<div className="mt-4 rounded-lg bg-card p-4">
-							<h4 className="mb-2 font-semibold text-xs text-foreground">
+							<h4 className="mb-2 font-semibold text-foreground text-xs">
 								To start the system:
 							</h4>
-							<code className="mb-2 block rounded bg-secondary px-2 py-1 text-xs text-muted-foreground">
+							<code className="mb-2 block rounded bg-secondary px-2 py-1 text-muted-foreground text-xs">
 								docker compose up -d
 							</code>
 						</div>

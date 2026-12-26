@@ -68,19 +68,19 @@ export function TrackStatsFooter({ data, loading }: TrackStatsFooterProps) {
 	if (stats.length === 0) return null;
 
 	return (
-		<div className="flex items-stretch border-t border-border bg-background">
+		<div className="flex items-stretch border-border border-t bg-background">
 			{stats.map((stat) => (
 				<div
 					key={stat.label}
-					className="flex-1 px-6 py-3 border-r border-border last:border-r-0"
+					className="flex-1 border-border border-r px-6 py-3 last:border-r-0"
 				>
-					<p className="text-muted-foreground text-xs mb-0.5">{stat.label}</p>
+					<p className="mb-0.5 text-muted-foreground text-xs">{stat.label}</p>
 					<div className="flex items-baseline gap-1.5">
-						<p className="text-foreground text-sm font-mono font-semibold">
+						<p className="font-mono font-semibold text-foreground text-sm">
 							{stat.value ?? <Bar className="w-[8ch]" />}
 						</p>
 						{stat.detail && (
-							<p className="text-muted-foreground text-xs font-mono">
+							<p className="font-mono text-muted-foreground text-xs">
 								{stat.detail}
 							</p>
 						)}
