@@ -1,4 +1,5 @@
 import type { FeatureCollection } from "geojson";
+import type { GeoJSONSource } from "maplibre-gl";
 import React, { useEffect } from "react";
 import { useMap } from "../ui/map/MapContext";
 
@@ -10,13 +11,13 @@ function RacingLine({
 	const { map, isLoaded } = useMap();
 
 	useEffect(() => {
-		if (!isLoaded || !map || !dataWithGPSCoordinates?.features) return;
+		if (!isLoaded || !map) return;
 
 		try {
 			if (!map.getSource("racing-line")) {
 				map.addSource("racing-line", {
 					type: "geojson",
-					data: dataWithGPSCoordinates,
+					data: { type: "FeatureCollection", features: [] },
 				});
 			}
 
@@ -49,6 +50,18 @@ function RacingLine({
 				// ignore — map may already be removed
 			}
 		};
+	}, [isLoaded, map]);
+
+	// Swaps the data in place, so the line doesn't vanish for a moment on a new lap.
+	useEffect(() => {
+		if (!isLoaded || !map || !dataWithGPSCoordinates?.features) return;
+		try {
+			map
+				.getSource<GeoJSONSource>("racing-line")
+				?.setData(dataWithGPSCoordinates);
+		} catch {
+			// style not ready yet
+		}
 	}, [isLoaded, map, dataWithGPSCoordinates]);
 
 	return null;

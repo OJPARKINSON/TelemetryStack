@@ -13,6 +13,7 @@ import { SessionTypeSwitch } from "../../components/efecto/SessionTypeSwitch";
 import TelemetrySection from "../../components/efecto/TelemetrySection";
 import { TrackStatsFooter } from "../../components/efecto/TrackStatsFooter";
 import { useChartHover } from "../../hooks/useChartHover";
+import { usePreloadLap } from "../../hooks/usePreloadLap";
 import { useTelemetryData } from "../../hooks/useTelemetryData";
 import {
 	fetcher,
@@ -23,6 +24,7 @@ import {
 import { formatLapTime } from "../../lib/format";
 import {
 	isSessionType,
+	lapUrl,
 	SESSION_TYPES,
 	type SessionType,
 	sessionTypeLabel,
@@ -32,6 +34,7 @@ import type {
 	TelemetryDataPoint,
 	TrackInfo,
 } from "../../lib/types";
+import { cn } from "../../lib/utils";
 
 export const Route = createFileRoute("/$sessionId")({
 	component: SessionPage,
@@ -74,10 +77,24 @@ function SessionPage() {
 		isLoading,
 		isValidating,
 	} = useSWR<TelemetryRes, Error>(
-		`/api/sessions/${sessionId}/laps/${currentLapId}?type=${type}`,
+		lapUrl(sessionId, currentLapId, type),
 		telemetryFetcher,
-		{ keepPreviousData: true },
+		// A lap loaded early or opened before shows at once, without downloading it again.
+		{ keepPreviousData: true, revalidateIfStale: false },
 	);
+	// The neighbours wait for this lap, so they never slow it down.
+	const loadedLaps = isLoading || !telemetryData ? undefined : laps;
+	usePreloadLap(
+		sessionId,
+		loadedLaps?.find((lap) => lap > currentLapId),
+		type,
+	);
+	usePreloadLap(
+		sessionId,
+		loadedLaps?.findLast((lap) => lap < currentLapId),
+		type,
+	);
+
 	// Stepping onto the compared lap pauses the comparison; there is nothing to compare it with.
 	const compare =
 		compareLap !== undefined &&
@@ -86,9 +103,7 @@ function SessionPage() {
 			? { lap: compareLap, type: compareType }
 			: undefined;
 	const { data: compareData } = useSWR<TelemetryRes, Error>(
-		compare
-			? `/api/sessions/${sessionId}/laps/${compare.lap}?type=${compare.type}`
-			: null,
+		compare ? lapUrl(sessionId, compare.lap, compare.type) : null,
 		telemetryFetcher,
 	);
 
@@ -119,7 +134,8 @@ function SessionPage() {
 	// when the data arrives.
 	return (
 		<SessionPageInner
-			loading={isLoading || !telemetryData}
+			loading={!telemetryData}
+			showingOldLap={isLoading && !!telemetryData}
 			telemetryData={telemetryData}
 			isValidating={isValidating}
 			sessionId={sessionId}
@@ -153,8 +169,10 @@ function useSessionLaps(sessionId: string) {
 	};
 }
 
+/** `showingOldLap` is true while telemetryData is still the previous lap's. */
 interface SessionPageInnerProps {
 	loading: boolean;
+	showingOldLap: boolean;
 	telemetryData: TelemetryRes | undefined;
 	isValidating: boolean;
 	sessionId: string;
@@ -170,6 +188,7 @@ interface SessionPageInnerProps {
 
 function SessionPageInner({
 	loading,
+	showingOldLap,
 	telemetryData,
 	isValidating,
 	sessionId,
@@ -191,7 +210,10 @@ function SessionPageInner({
 	const officialTime = lapSummaries?.find(
 		(l) => l.lap_id === currentLapId,
 	)?.lap_time;
-	const lapTimeLoading = loading || (!lapSummaries && !lapSummariesError);
+	const lapTimeLoading =
+		loading ||
+		(!lapSummaries && !lapSummariesError) ||
+		(showingOldLap && !officialTime);
 
 	const [showLoading, setShowLoading] = useState(false);
 	useEffect(() => {
@@ -209,9 +231,9 @@ function SessionPageInner({
 		useTelemetryData(telemetryData, sessionId, hoveredIndex);
 
 	const { data: racingLineData } = useSWR<FeatureCollection, Error>(
-		`/api/sessions/${sessionId}/laps/${currentLapId}/geojson?type=${type}`,
+		lapUrl(sessionId, currentLapId, type, "/geojson"),
 		fetcherBR,
-		{ keepPreviousData: true },
+		{ keepPreviousData: true, revalidateIfStale: false },
 	);
 
 	// 404 for laps ingested before the Tracks table existed.
@@ -295,38 +317,47 @@ function SessionPageInner({
 					/>
 				)}
 			</div>
-			<SessionStats
-				data={data}
-				lapTime={lapTime}
-				maxSpeed={trackInfo?.maxSpeed}
-				loading={loading}
-				lapTimeLoading={lapTimeLoading}
-			/>
-			{/* Zero-height anchor: the progress bar overlays content instead of pushing it down */}
-			<div className="relative h-0 w-full">
-				{showLoading && (
-					<div className="absolute inset-x-0 top-0 z-10 h-0.5 bg-border overflow-hidden">
-						<div className="h-full w-1/3 bg-primary animate-slide" />
-					</div>
+			{/* Greys the old lap with CSS, so the charts and map don't redraw for it */}
+			<div
+				aria-busy={showingOldLap}
+				className={cn(
+					"flex flex-1 flex-col transition duration-150",
+					showingOldLap && "opacity-50 grayscale",
 				)}
-			</div>
-			<div className="flex flex-col flex-1">
-				<TelemetrySection
-					dataWithGPSCoordinates={data}
-					racingLineData={racingLineData}
-					sectorStartPct={track?.sector_start_pct}
-					lapId={currentLapId}
-					hoverCoordinates={hoverCoordinates}
-					hoveredIndex={hoveredIndex}
-					onHover={handleChartHover}
-					onMouseLeave={handleChartMouseLeave}
+			>
+				<SessionStats
+					data={data}
+					lapTime={lapTime}
+					maxSpeed={trackInfo?.maxSpeed}
 					loading={loading}
-					lapLabel={lapName(type, currentLapId)}
-					compareData={compareData}
-					compareLabel={compare && lapName(compare.type, compare.lap)}
+					lapTimeLoading={lapTimeLoading}
 				/>
+				{/* Zero-height anchor: the progress bar overlays content instead of pushing it down */}
+				<div className="relative h-0 w-full">
+					{showLoading && (
+						<div className="absolute inset-x-0 top-0 z-10 h-0.5 bg-border overflow-hidden">
+							<div className="h-full w-1/3 bg-primary animate-slide" />
+						</div>
+					)}
+				</div>
+				<div className="flex flex-col flex-1">
+					<TelemetrySection
+						dataWithGPSCoordinates={data}
+						racingLineData={racingLineData}
+						sectorStartPct={track?.sector_start_pct}
+						lapId={currentLapId}
+						hoverCoordinates={hoverCoordinates}
+						hoveredIndex={hoveredIndex}
+						onHover={handleChartHover}
+						onMouseLeave={handleChartMouseLeave}
+						loading={loading}
+						lapLabel={lapName(type, currentLapId)}
+						compareData={compareData}
+						compareLabel={compare && lapName(compare.type, compare.lap)}
+					/>
+				</div>
+				<TrackStatsFooter data={data} loading={loading} />
 			</div>
-			<TrackStatsFooter data={data} loading={loading} />
 		</div>
 	);
 }

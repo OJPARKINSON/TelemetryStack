@@ -53,3 +53,13 @@ export function groupSessions(rows: SessionRow[]): Session[] {
 	}
 	return [...sessions.values()];
 }
+
+/** `path` is what follows the lap, such as "/geojson". */
+export function lapUrl(
+	sessionId: string,
+	lap: number,
+	type: SessionType,
+	path = "",
+): string {
+	return `/api/sessions/${sessionId}/laps/${lap}${path}?type=${type}`;
+}
