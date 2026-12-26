@@ -5,6 +5,7 @@ import useSWR from "swr";
 
 import { DatabaseUnavailableError } from "../../components/efecto/ErrorStates";
 import { Header } from "../../components/efecto/Header";
+import { LapExport } from "../../components/efecto/LapExport";
 import { LapTable } from "../../components/efecto/LapTable";
 import { SessionStats } from "../../components/efecto/SessionStats";
 import { SessionTypeSwitch } from "../../components/efecto/SessionTypeSwitch";
@@ -190,6 +191,11 @@ function SessionPageInner({
 						}}
 						active={type}
 					/>
+				}
+				after={
+					<>
+						<LapExport sessionId={sessionId} lapId={currentLapId} type={type} />
+					</>
 				}
 			/>
 			{/* Zero-height anchor, like the progress bar below */}

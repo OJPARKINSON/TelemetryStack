@@ -3,10 +3,12 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/ojparkinson/telemetryService/internal/domain"
@@ -165,6 +167,49 @@ func (s *Server) handleGetTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, 200, envelope)
+}
+
+// /api/sessions/123456/laps/1.csv?type=QUALIFY
+func (s *Server) handleGetTelemetryCSV(w http.ResponseWriter, r *http.Request) {
+	sessionName, ok := sessionNameParam(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "Invalid session type")
+		return
+	}
+
+	points, err := s.sessions.GetLapTelemetry(r.Context(), chi.URLParam(r, "sessionId"), chi.URLParam(r, "lapId"), sessionName)
+	if err != nil {
+		log.Println(err)
+		respondError(w, http.StatusInternalServerError, "Failed to fetch lap data")
+		return
+	}
+	if len(points) == 0 {
+		respondError(w, http.StatusNotFound, "Lap not found")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	out := csv.NewWriter(w)
+	_ = out.Write([]string{
+		"session_time", "lap_current_lap_time", "lap_dist_pct", "speed", "rpm", "gear", "throttle", "brake",
+		"steering_wheel_angle", "lat", "lon", "velocity_x", "velocity_y", "velocity_z", "lat_accel",
+		"fuel_level",
+	})
+	for _, p := range points {
+		row := make([]string, 0, 16)
+		for _, v := range []float64{
+			p.SessionTime, p.LapCurrentLapTime, p.LapDistPct, p.Speed, p.RPM, float64(p.Gear), p.Throttle, p.Brake,
+			p.SteeringWheelAngle, p.Lat, p.Lon, p.VelocityX, p.VelocityY, p.VelocityZ, p.LatAccel,
+			p.FuelLevel,
+		} {
+			row = append(row, strconv.FormatFloat(v, 'f', -1, 64))
+		}
+		_ = out.Write(row)
+	}
+	out.Flush()
+	if err := out.Error(); err != nil {
+		log.Printf("write lap csv: %v", err) // headers are sent; the client sees a cut-off body
+	}
 }
 
 // /api/sessions/123456/laps/1/geojson

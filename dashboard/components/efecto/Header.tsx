@@ -14,8 +14,9 @@ interface HeaderProps {
 	onLapChange: (lapId: number) => void;
 	lapTableOpen: boolean;
 	onToggleLapTable: () => void;
-	/** Controls to the left of the lap picker. */
+	/** Controls to the left and right of the lap picker. */
 	before?: ReactNode;
+	after?: ReactNode;
 }
 
 export const Header = ({
@@ -28,6 +29,7 @@ export const Header = ({
 	lapTableOpen,
 	onToggleLapTable,
 	before,
+	after,
 }: HeaderProps) => {
 	const prevLap = laps?.findLast((lap) => lap < currentLapId);
 	const nextLap = laps?.find((lap) => lap > currentLapId);
@@ -125,6 +127,7 @@ export const Header = ({
 						<p className="text-muted-foreground text-xs">→</p>
 					</button>
 				</div>
+				{after}
 				<div className="flex items-center gap-2">
 					<div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
 					<p className="text-muted-foreground text-xs whitespace-nowrap">

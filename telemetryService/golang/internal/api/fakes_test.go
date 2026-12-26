@@ -42,6 +42,8 @@ type fakeSessions struct {
 	tracks   map[string]domain.Track
 	lapTrack map[string]string // "session/lap" -> track_id
 	asked    string            // session name of the last lap query
+	askedLap string
+	points   []domain.TelemetryPoint
 }
 
 func (f *fakeSessions) UpsertTrack(_ context.Context, t domain.Track) error {
@@ -87,7 +89,7 @@ func (f *fakeSessions) ListLapSummaries(_ context.Context, _, sessionName string
 	return nil, nil
 }
 
-func (f *fakeSessions) GetLapTelemetry(_ context.Context, _, _, sessionName string) ([]domain.TelemetryPoint, error) {
-	f.asked = sessionName
-	return nil, nil
+func (f *fakeSessions) GetLapTelemetry(_ context.Context, _, lapID, sessionName string) ([]domain.TelemetryPoint, error) {
+	f.asked, f.askedLap = sessionName, lapID
+	return f.points, nil
 }

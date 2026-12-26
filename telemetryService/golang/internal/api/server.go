@@ -60,6 +60,7 @@ func (s *Server) setupRoutes() {
 	s.app.Get("/api/sessions/{sessionId}/laps", s.handleGetLaps)
 	s.app.Get("/api/sessions/{sessionId}/laps/summary", s.handleGetLapSummaries)
 	s.app.Get("/api/sessions/{sessionId}/laps/{lapId}", s.handleGetTelemetry)
+	s.app.Get("/api/sessions/{sessionId}/laps/{lapId}.csv", s.handleGetTelemetryCSV)
 	s.app.Get("/api/sessions/{sessionId}/laps/{lapId}/geojson", s.handleGetTelemetryGeoJson)
 	s.app.Get("/api/sessions/{sessionId}/laps/{lapId}/track", s.handleGetLapTrack)
 }
