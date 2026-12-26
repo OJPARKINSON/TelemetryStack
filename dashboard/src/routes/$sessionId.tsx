@@ -202,6 +202,23 @@ function SessionPageInner({
 	onCompareChange,
 }: SessionPageInnerProps) {
 	const [lapTableOpen, setLapTableOpen] = useState(false);
+	useEffect(() => {
+		if (!lapTableOpen) return;
+		const closeOnEscape = (e: KeyboardEvent) => {
+			// The export dialog and the lap number input have their own Escape.
+			if (e.key !== "Escape" || (e.target as Element).closest("dialog, input"))
+				return;
+			// Closing removes the focused lap button, so hand focus back to the toggle.
+			if (document.activeElement?.closest("#lap-table")) {
+				document
+					.querySelector<HTMLElement>('[aria-controls="lap-table"]')
+					?.focus();
+			}
+			setLapTableOpen(false);
+		};
+		document.addEventListener("keydown", closeOnEscape);
+		return () => document.removeEventListener("keydown", closeOnEscape);
+	}, [lapTableOpen]);
 	const { data: lapSummaries, error: lapSummariesError } = useSWR<
 		LapSummary[],
 		Error
