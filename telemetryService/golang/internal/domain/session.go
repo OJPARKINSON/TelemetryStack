@@ -14,6 +14,15 @@ type Lap struct {
 	LapID int `json:"lap_id"`
 }
 
+type LapSummary struct {
+	LapID    int      `json:"lap_id"`
+	LapTime  *float64 `json:"lap_time"`  // seconds; null when iRacing gave no official time
+	FuelUsed float64  `json:"fuel_used"` // litres; negative when the car was refuelled
+	MaxSpeed float64  `json:"max_speed"` // m/s
+	AvgSpeed float64  `json:"avg_speed"` // m/s
+	Complete bool     `json:"complete"`
+}
+
 type Track struct {
 	TrackID        string    `json:"track_id"`
 	TrackName      string    `json:"track_name"`

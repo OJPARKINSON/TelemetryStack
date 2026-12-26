@@ -82,6 +82,11 @@ func (f *fakeSessions) ListLaps(_ context.Context, _, sessionName string) ([]dom
 	return nil, nil
 }
 
+func (f *fakeSessions) ListLapSummaries(_ context.Context, _, sessionName string) ([]domain.LapSummary, error) {
+	f.asked = sessionName
+	return nil, nil
+}
+
 func (f *fakeSessions) GetLapTelemetry(_ context.Context, _, _, sessionName string) ([]domain.TelemetryPoint, error) {
 	f.asked = sessionName
 	return nil, nil

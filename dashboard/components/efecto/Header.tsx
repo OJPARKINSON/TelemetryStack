@@ -12,6 +12,8 @@ interface HeaderProps {
 	/** Undefined while loading. */
 	lapTime?: string;
 	onLapChange: (lapId: number) => void;
+	lapTableOpen: boolean;
+	onToggleLapTable: () => void;
 	/** Controls to the left of the lap picker. */
 	before?: ReactNode;
 }
@@ -23,6 +25,8 @@ export const Header = ({
 	laps,
 	lapTime,
 	onLapChange,
+	lapTableOpen,
+	onToggleLapTable,
 	before,
 }: HeaderProps) => {
 	const prevLap = laps?.findLast((lap) => lap < currentLapId);
@@ -96,9 +100,20 @@ export const Header = ({
 							</p>
 						</div>
 						<div className="h-3 w-px bg-border" />
-						<p className="text-emerald-500 text-xs font-mono font-semibold min-w-[7ch]">
-							{lapTime ?? <Bar className="w-[7ch]" />}
-						</p>
+						<button
+							type="button"
+							aria-expanded={lapTableOpen}
+							aria-controls="lap-table"
+							onClick={onToggleLapTable}
+							className="flex items-center gap-1.5 rounded text-xs hover:text-foreground"
+						>
+							<span className="min-w-[7ch] font-mono font-semibold text-emerald-500">
+								{lapTime ?? <Bar className="w-[7ch]" />}
+							</span>
+							<span className="text-muted-foreground">
+								All laps {lapTableOpen ? "▴" : "▾"}
+							</span>
+						</button>
 					</div>
 					<button
 						type="button"

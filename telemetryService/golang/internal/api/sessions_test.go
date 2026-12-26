@@ -6,7 +6,7 @@ import (
 )
 
 func TestLapEndpointsFilterBySessionType(t *testing.T) {
-	for _, path := range []string{"/laps", "/laps/2", "/laps/2/geojson"} {
+	for _, path := range []string{"/laps", "/laps/summary", "/laps/2", "/laps/2/geojson"} {
 		for query, want := range map[string]string{"": "RACE", "?type=QUALIFY": "QUALIFY", "?type=PRACTICE": "PRACTICE"} {
 			f := &fakeSessions{}
 			serveTracks(f, http.MethodGet, "/api/sessions/1"+path+query, "")

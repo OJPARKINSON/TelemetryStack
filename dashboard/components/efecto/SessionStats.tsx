@@ -8,6 +8,8 @@ interface SessionStatsProps {
 	lapTime: number | undefined;
 	maxSpeed: number | undefined;
 	loading: boolean;
+	/** The lap time comes from its own request, so it can load longer than the rest. */
+	lapTimeLoading: boolean;
 }
 
 export function SessionStats({
@@ -15,6 +17,7 @@ export function SessionStats({
 	lapTime,
 	maxSpeed,
 	loading,
+	lapTimeLoading,
 }: SessionStatsProps) {
 	const { avgSpeed, lastPoint, fuelLapsEstimate } = useMemo(() => {
 		if (data.length === 0)
@@ -33,7 +36,7 @@ export function SessionStats({
 		<div className="flex items-stretch border-b border-border w-full bg-background">
 			<StatBox
 				title="Lap Time"
-				loading={loading}
+				loading={lapTimeLoading}
 				stat={formatLapTime(lapTime)}
 				delta={lapTime ? `Δ${(lapTime % 1).toFixed(3).slice(1)}` : undefined}
 			/>

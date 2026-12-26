@@ -4,6 +4,18 @@ export interface TrackInfo {
 	sector_start_pct: number[];
 }
 
+/** One row of /api/sessions/{id}/laps/summary. Speeds are in m/s. */
+export interface LapSummary {
+	lap_id: number;
+	/** Seconds; null when iRacing gave no official time. */
+	lap_time: number | null;
+	/** Litres; negative when the car was refuelled. */
+	fuel_used: number;
+	max_speed: number;
+	avg_speed: number;
+	complete: boolean;
+}
+
 export interface SessionInfo {
 	id: string;
 	bucket: string;

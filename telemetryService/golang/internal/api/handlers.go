@@ -71,6 +71,24 @@ func (s *Server) handleGetLaps(w http.ResponseWriter, r *http.Request) {
 
 }
 
+// /api/sessions/123456/laps/summary?type=QUALIFY
+func (s *Server) handleGetLapSummaries(w http.ResponseWriter, r *http.Request) {
+	sessionName, ok := sessionNameParam(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "Invalid session type")
+		return
+	}
+
+	laps, err := s.sessions.ListLapSummaries(r.Context(), chi.URLParam(r, "sessionId"), sessionName)
+	if err != nil {
+		log.Println(err)
+		respondError(w, http.StatusInternalServerError, "Failed to fetch lap summaries")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, laps)
+}
+
 type telemetryPointWire struct {
 	SessionTime        float64 `json:"session_time"`
 	Speed              float64 `json:"speed"`

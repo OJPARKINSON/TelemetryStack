@@ -54,3 +54,7 @@ CREATE TABLE IF NOT EXISTS Tracks (
     sector_start_pct TEXT,
     ts TIMESTAMP
 );
+
+-- QuestDB built-ins that sqlc's PostgreSQL catalog doesn't know.
+CREATE FUNCTION first(DOUBLE PRECISION) RETURNS DOUBLE PRECISION AS '' LANGUAGE sql;
+CREATE FUNCTION last(DOUBLE PRECISION) RETURNS DOUBLE PRECISION AS '' LANGUAGE sql;

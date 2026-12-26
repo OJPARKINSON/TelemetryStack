@@ -5,6 +5,7 @@ import useSWR from "swr";
 
 import { DatabaseUnavailableError } from "../../components/efecto/ErrorStates";
 import { Header } from "../../components/efecto/Header";
+import { LapTable } from "../../components/efecto/LapTable";
 import { SessionStats } from "../../components/efecto/SessionStats";
 import { SessionTypeSwitch } from "../../components/efecto/SessionTypeSwitch";
 import TelemetrySection from "../../components/efecto/TelemetrySection";
@@ -19,7 +20,11 @@ import {
 } from "../../lib/Fetch";
 import { formatLapTime } from "../../lib/format";
 import { isSessionType, type SessionType } from "../../lib/sessions";
-import type { TelemetryDataPoint, TrackInfo } from "../../lib/types";
+import type {
+	LapSummary,
+	TelemetryDataPoint,
+	TrackInfo,
+} from "../../lib/types";
 
 export const Route = createFileRoute("/$sessionId")({
 	component: SessionPage,
@@ -121,6 +126,17 @@ function SessionPageInner({
 	lapsByType,
 	onLapChange,
 }: SessionPageInnerProps) {
+	const [lapTableOpen, setLapTableOpen] = useState(false);
+	const { data: lapSummaries, error: lapSummariesError } = useSWR<
+		LapSummary[],
+		Error
+	>(`/api/sessions/${sessionId}/laps/summary?type=${type}`, fetcher);
+	// The ticks run from the start of the recording, so prefer iRacing's own time.
+	const officialTime = lapSummaries?.find(
+		(l) => l.lap_id === currentLapId,
+	)?.lap_time;
+	const lapTimeLoading = loading || (!lapSummaries && !lapSummariesError);
+
 	const [showLoading, setShowLoading] = useState(false);
 	useEffect(() => {
 		if (!isValidating) {
@@ -150,6 +166,7 @@ function SessionPageInner({
 	);
 
 	const data = dataWithGPSCoordinates as TelemetryDataPoint[];
+	const lapTime = officialTime ?? trackInfo?.lapTime;
 	return (
 		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
 			<Header
@@ -160,7 +177,9 @@ function SessionPageInner({
 				currentLapId={currentLapId}
 				laps={laps}
 				onLapChange={onLapChange}
-				lapTime={loading ? undefined : formatLapTime(trackInfo?.lapTime)}
+				lapTime={lapTimeLoading ? undefined : formatLapTime(lapTime)}
+				lapTableOpen={lapTableOpen}
+				onToggleLapTable={() => setLapTableOpen((open) => !open)}
 				before={
 					<SessionTypeSwitch
 						sessionId={sessionId}
@@ -173,11 +192,24 @@ function SessionPageInner({
 					/>
 				}
 			/>
+			{/* Zero-height anchor, like the progress bar below */}
+			<div className="relative h-0 w-full">
+				{lapTableOpen && (
+					<LapTable
+						laps={lapSummaries}
+						failed={!!lapSummariesError}
+						type={type}
+						currentLapId={currentLapId}
+						onLapChange={onLapChange}
+					/>
+				)}
+			</div>
 			<SessionStats
 				data={data}
-				lapTime={trackInfo?.lapTime}
+				lapTime={lapTime}
 				maxSpeed={trackInfo?.maxSpeed}
 				loading={loading}
+				lapTimeLoading={lapTimeLoading}
 			/>
 			{/* Zero-height anchor: the progress bar overlays content instead of pushing it down */}
 			<div className="relative h-0 w-full">

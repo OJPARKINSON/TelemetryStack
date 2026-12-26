@@ -71,6 +71,38 @@ func (r *Repository) ListLaps(ctx context.Context, sessionID, sessionName string
 	return laps, nil
 }
 
+func (r *Repository) ListLapSummaries(ctx context.Context, sessionID, sessionName string) (_ []domain.LapSummary, err error) {
+	start := time.Now()
+	defer func() { observeQuery("list_lap_summaries", start, err) }()
+
+	rows, err := r.queries.ListLapSummaries(ctx, generated.ListLapSummariesParams{
+		SessionID:   pgtype.Text{String: sessionID, Valid: true},
+		SessionName: pgtype.Text{String: sessionName, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list lap summaries: %w", err)
+	}
+	return lapSummariesFromRows(rows), nil
+}
+
+func lapSummariesFromRows(rows []generated.ListLapSummariesRow) []domain.LapSummary {
+	laps := make([]domain.LapSummary, len(rows))
+	for i, row := range rows {
+		laps[i] = domain.LapSummary{
+			LapID:    int(row.LapID),
+			FuelUsed: row.FuelStart - row.FuelEnd,
+			MaxSpeed: row.MaxSpeed,
+			AvgSpeed: row.AvgSpeed,
+			Complete: row.EndDistPct > 0.98,
+		}
+		// iRacing publishes a lap's official time during the next lap, and -1 when it has none.
+		if i+1 < len(rows) && rows[i+1].LapID == row.LapID+1 && rows[i+1].PrevLapTime > 0 && laps[i].Complete {
+			laps[i].LapTime = &rows[i+1].PrevLapTime
+		}
+	}
+	return laps
+}
+
 func (r *Repository) GetLapTelemetry(ctx context.Context, sessionID, lapID, sessionName string) (_ []domain.TelemetryPoint, err error) {
 	start := time.Now()
 	defer func() { observeQuery("get_lap_telemetry", start, err) }()

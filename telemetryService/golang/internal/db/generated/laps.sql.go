@@ -11,6 +11,63 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listLapSummaries = `-- name: ListLapSummaries :many
+SELECT CAST(lap_id AS INT)::int AS lap_id,
+       first(fuel_level) AS fuel_start,
+       last(fuel_level) AS fuel_end,
+       last(lapLastLapTime) AS prev_lap_time,
+       last(lap_dist_pct) AS end_dist_pct,
+       MAX(speed)::float8 AS max_speed,
+       AVG(speed)::float8 AS avg_speed
+FROM TelemetryTicks
+WHERE session_id = $1 AND session_name = $2 AND lap_id > 0
+GROUP BY lap_id
+ORDER BY lap_id
+`
+
+type ListLapSummariesParams struct {
+	SessionID   pgtype.Text `json:"session_id"`
+	SessionName pgtype.Text `json:"session_name"`
+}
+
+type ListLapSummariesRow struct {
+	LapID       int32   `json:"lap_id"`
+	FuelStart   float64 `json:"fuel_start"`
+	FuelEnd     float64 `json:"fuel_end"`
+	PrevLapTime float64 `json:"prev_lap_time"`
+	EndDistPct  float64 `json:"end_dist_pct"`
+	MaxSpeed    float64 `json:"max_speed"`
+	AvgSpeed    float64 `json:"avg_speed"`
+}
+
+func (q *Queries) ListLapSummaries(ctx context.Context, arg ListLapSummariesParams) ([]ListLapSummariesRow, error) {
+	rows, err := q.db.Query(ctx, listLapSummaries, arg.SessionID, arg.SessionName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLapSummariesRow
+	for rows.Next() {
+		var i ListLapSummariesRow
+		if err := rows.Scan(
+			&i.LapID,
+			&i.FuelStart,
+			&i.FuelEnd,
+			&i.PrevLapTime,
+			&i.EndDistPct,
+			&i.MaxSpeed,
+			&i.AvgSpeed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLaps = `-- name: ListLaps :many
 SELECT DISTINCT CAST(lap_id AS INT) AS lap_id FROM TelemetryTicks
 WHERE session_id = $1 AND session_name = $2 AND lap_id > 0
