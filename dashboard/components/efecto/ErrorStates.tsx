@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 export function DatabaseUnavailableError() {
 	return (
-		<div>
+		<div className="m-auto">
 			<div className="mx-auto max-w-md p-8 text-center">
 				<div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-red-500/20">
 					<div className="h-8 w-8 text-red-400">
