@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import useSWR from "swr";
+import { DatabaseConnectionError } from "../../components/efecto/ErrorStates";
 import { StatBox } from "../../components/efecto/StatBox";
 import SessionSelector, {
 	type Session,
@@ -89,20 +90,7 @@ function RouteComponent() {
 						</div>
 					)}
 				</div>
-				<div className="flex items-center gap-2">
-					<div
-						className={`w-1.5 h-1.5 rounded-full ${isLoading ? "bg-muted-foreground/40 animate-pulse" : error ? "bg-red-500" : "bg-emerald-500"}`}
-					/>
-					{/* Widest label reserves the space so the dot never moves */}
-					<span className="grid text-muted-foreground text-xs">
-						<span className="invisible col-start-1 row-start-1">
-							Connecting
-						</span>
-						<span className="col-start-1 row-start-1">
-							{isLoading ? "Connecting" : error ? "Offline" : "Connected"}
-						</span>
-					</span>
-				</div>
+				<ConnectionStatus isLoading={isLoading} failed={!!error} />
 			</div>
 
 			{/* Stats row — matches session page StatBox pattern */}
@@ -136,44 +124,7 @@ function RouteComponent() {
 				{isLoading ? (
 					<SessionSelectorSkeleton />
 				) : data === undefined ? (
-					<div className="p-8">
-						<div className="rounded-lg border border-red-800/50 bg-red-950/50 p-6">
-							<div className="flex items-start gap-3">
-								<div className="shrink-0">
-									<div className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500/20">
-										<div className="h-2 w-2 rounded-full bg-red-400" />
-									</div>
-								</div>
-								<div className="flex-1">
-									<h3 className="font-medium text-red-300 text-sm">
-										Database Connection Error
-									</h3>
-									<p className="mt-1 text-red-200 text-sm">
-										The telemetry database is not running. Start the Docker
-										Compose stack to access telemetry data.
-									</p>
-									<div className="mt-4 rounded-lg bg-card p-4">
-										<h4 className="mb-2 font-semibold text-xs text-foreground">
-											To start the system:
-										</h4>
-										<code className="mb-2 block rounded bg-secondary px-2 py-1 text-xs text-muted-foreground">
-											docker compose up -d
-										</code>
-									</div>
-									<details className="mt-3">
-										<summary className="cursor-pointer text-red-300 text-xs hover:text-red-200">
-											Show technical error details
-										</summary>
-										<div className="mt-2 rounded border border-red-800/50 bg-red-900/30 p-3">
-											<code className="font-mono text-red-200 text-xs">
-												{error?.message}
-											</code>
-										</div>
-									</details>
-								</div>
-							</div>
-						</div>
-					</div>
+					<DatabaseConnectionError message={error?.message} />
 				) : sessions.length > 0 ? (
 					<SessionSelector sessions={filteredSessions} />
 				) : (
@@ -212,6 +163,29 @@ function RouteComponent() {
 					))}
 				</div>
 			)}
+		</div>
+	);
+}
+
+function ConnectionStatus({
+	isLoading,
+	failed,
+}: {
+	isLoading: boolean;
+	failed: boolean;
+}) {
+	return (
+		<div className="flex items-center gap-2">
+			<div
+				className={`w-1.5 h-1.5 rounded-full ${isLoading ? "bg-muted-foreground/40 animate-pulse" : failed ? "bg-red-500" : "bg-emerald-500"}`}
+			/>
+			{/* Widest label reserves the space so the dot never moves */}
+			<span className="grid text-muted-foreground text-xs">
+				<span className="invisible col-start-1 row-start-1">Connecting</span>
+				<span className="col-start-1 row-start-1">
+					{isLoading ? "Connecting" : failed ? "Offline" : "Connected"}
+				</span>
+			</span>
 		</div>
 	);
 }

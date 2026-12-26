@@ -1,11 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { FeatureCollection } from "geojson";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 import { DatabaseUnavailableError } from "../../components/efecto/ErrorStates";
 import { Header } from "../../components/efecto/Header";
-import { StatBox } from "../../components/efecto/StatBox";
+import { SessionStats } from "../../components/efecto/SessionStats";
 import TelemetrySection from "../../components/efecto/TelemetrySection";
 import { TrackStatsFooter } from "../../components/efecto/TrackStatsFooter";
 import { useChartHover } from "../../hooks/useChartHover";
@@ -129,19 +129,6 @@ function SessionPageInner({
 
 	const data = dataWithGPSCoordinates as TelemetryDataPoint[];
 
-	const { avgSpeed, lastPoint, fuelLapsEstimate } = useMemo(() => {
-		if (data.length === 0)
-			return { avgSpeed: 0, lastPoint: null, fuelLapsEstimate: 0 };
-
-		const avg = data.reduce((sum, p) => sum + (p.Speed || 0), 0) / data.length;
-		const last = data[data.length - 1];
-		const first = data[0];
-		const fuelUsed = first.FuelLevel - last.FuelLevel;
-		const fuelEst = fuelUsed > 0 ? Math.floor(last.FuelLevel / fuelUsed) : 0;
-
-		return { avgSpeed: avg, lastPoint: last, fuelLapsEstimate: fuelEst };
-	}, [data]);
-
 	return (
 		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
 			<Header
@@ -161,47 +148,12 @@ function SessionPageInner({
 						onLapChange(currentLapId + 1);
 				}}
 			/>
-			<div className="flex items-stretch border-b border-border w-full bg-background">
-				<StatBox
-					title="Lap Time"
-					loading={loading}
-					stat={formatLapTime(trackInfo?.lapTime)}
-					delta={
-						trackInfo?.lapTime
-							? `Δ${(trackInfo.lapTime % 1).toFixed(3).slice(1)}`
-							: undefined
-					}
-				/>
-				<StatBox
-					title="Max Speed"
-					loading={loading}
-					stat={`${(trackInfo?.maxSpeed ?? 0).toFixed(1)}`}
-					unit="km/h"
-				/>
-				<StatBox
-					title="Position"
-					loading={loading}
-					stat={`P${lastPoint?.PlayerCarPosition || "-"}`}
-					delta={
-						lastPoint?.PlayerCarPosition && lastPoint.PlayerCarPosition > 1
-							? `+${lastPoint.PlayerCarPosition - 1}`
-							: undefined
-					}
-				/>
-				<StatBox
-					title="Avg Speed"
-					loading={loading}
-					stat={`${avgSpeed.toFixed(1)}`}
-					unit="km/h"
-				/>
-				<StatBox
-					title="Fuel Remaining"
-					loading={loading}
-					stat={`${(lastPoint?.FuelLevel ?? 0).toFixed(1)}`}
-					unit="L"
-					delta={fuelLapsEstimate > 0 ? `~${fuelLapsEstimate} laps` : undefined}
-				/>
-			</div>
+			<SessionStats
+				data={data}
+				lapTime={trackInfo?.lapTime}
+				maxSpeed={trackInfo?.maxSpeed}
+				loading={loading}
+			/>
 			{/* Zero-height anchor: the progress bar overlays content instead of pushing it down */}
 			<div className="relative h-0 w-full">
 				{showLoading && (
