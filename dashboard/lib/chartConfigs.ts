@@ -3,7 +3,7 @@ export type ChartConfig = {
 	dataKey: string;
 	color: string;
 	unit: string;
-	yDomain: number[];
+	yDomain: [number | "auto", number | "auto"];
 };
 
 // Kept outside the lazily loaded chart bundle so the loading skeleton can
@@ -52,3 +52,12 @@ export const CHART_CONFIGS: ChartConfig[] = [
 		yDomain: [-3, 3],
 	},
 ];
+
+/** Shown under the channels when a second lap is overlaid; above zero is slower. */
+export const GAP_CONFIG: ChartConfig = {
+	title: "Time gap (above 0 is slower)",
+	dataKey: "Gap",
+	color: "#eab308",
+	unit: "s",
+	yDomain: ["auto", "auto"],
+};

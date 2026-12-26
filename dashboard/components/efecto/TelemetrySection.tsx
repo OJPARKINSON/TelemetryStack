@@ -1,6 +1,7 @@
 import type { FeatureCollection } from "geojson";
 import React, { useMemo, useState } from "react";
 
+import { compareLaps } from "../../lib/compareLaps";
 import type { TelemetryDataPoint } from "../../lib/types";
 import { SectorBar } from "./SectorBar";
 import { TelemetryChartsSkeleton } from "./Skeleton";
@@ -23,6 +24,10 @@ interface TelemetrySectionProps {
 	hoveredIndex: number | null;
 	onHover: (index: number | null) => void;
 	onMouseLeave: () => void;
+	lapLabel: string;
+	/** The lap to overlay; undefined while it loads or when not comparing. */
+	compareData?: TelemetryDataPoint[];
+	compareLabel?: string;
 	/** First load: keep the full layout and show placeholders inside it. */
 	loading?: boolean;
 }
@@ -37,7 +42,17 @@ export default function TelemetrySection({
 	onHover,
 	onMouseLeave,
 	loading = false,
+	lapLabel,
+	compareData,
+	compareLabel,
 }: TelemetrySectionProps) {
+	const chartData = useMemo(
+		() =>
+			compareData
+				? compareLaps(dataWithGPSCoordinates, compareData)
+				: dataWithGPSCoordinates,
+		[dataWithGPSCoordinates, compareData],
+	);
 	const sectorStartPct = trackSectorStarts ?? DEFAULT_SECTOR_STARTS;
 	const [activeSector, setActiveSector] = useState<number | null>(null);
 
@@ -55,13 +70,6 @@ export default function TelemetrySection({
 		if (activeSector === null || start === undefined) return null;
 		return [start * 100, (sectorStartPct[activeSector + 1] ?? 1) * 100];
 	}, [activeSector, sectorStartPct]);
-
-	const hoveredPoint =
-		hoveredIndex !== null &&
-		hoveredIndex >= 0 &&
-		hoveredIndex < dataWithGPSCoordinates.length
-			? dataWithGPSCoordinates[hoveredIndex]
-			: null;
 
 	const hasData = dataWithGPSCoordinates.length > 0;
 
@@ -88,24 +96,28 @@ export default function TelemetrySection({
 
 			{/* Right: Telemetry Channels */}
 			<div className="flex flex-col min-w-[400px]">
-				<div className="flex items-center justify-between px-5 py-3 border-b border-border">
-					<p className="text-foreground text-xs font-medium">Channels</p>
-					{hoveredPoint && (
-						<p className="text-muted-foreground text-xs font-mono">
-							{hoveredPoint.LapDistPct?.toFixed(1)}% dist
-						</p>
-					)}
-				</div>
+				<ChannelsHeader
+					lapLabel={lapLabel}
+					compareData={compareData}
+					compareLabel={compareLabel}
+					hoveredPoint={
+						hoveredIndex === null
+							? undefined
+							: dataWithGPSCoordinates[hoveredIndex]
+					}
+				/>
 				<div className="h-full overflow-y-auto px-2 py-2">
 					{loading ? (
 						<TelemetryChartsSkeleton />
 					) : hasData ? (
 						<React.Suspense fallback={<TelemetryChartsSkeleton />}>
 							<ChartSection
-								telemetryData={dataWithGPSCoordinates}
+								telemetryData={chartData}
+								compareLabel={compareData?.length ? compareLabel : undefined}
 								onMouseLeave={onMouseLeave}
 								onHover={onHover}
 								xDomain={sectorRange ?? undefined}
+								sectorStartPct={sectorStartPct}
 							/>
 						</React.Suspense>
 					) : (
@@ -126,6 +138,46 @@ export default function TelemetrySection({
 					</p>
 				</div>
 			</div>
+		</div>
+	);
+}
+
+interface ChannelsHeaderProps {
+	lapLabel: string;
+	compareData?: TelemetryDataPoint[];
+	compareLabel?: string;
+	hoveredPoint?: TelemetryDataPoint;
+}
+
+function ChannelsHeader({
+	lapLabel,
+	compareData,
+	compareLabel,
+	hoveredPoint,
+}: ChannelsHeaderProps) {
+	return (
+		<div className="flex items-center justify-between px-5 py-3 border-b border-border">
+			<p className="text-foreground text-xs font-medium">Channels</p>
+			{compareLabel && (
+				<div className="flex items-center gap-4 text-muted-foreground text-xs">
+					<span className="flex items-center gap-1.5">
+						<span className="h-0.5 w-4 bg-orange-500" />
+						{lapLabel} (in color)
+					</span>
+					<span className="flex items-center gap-1.5">
+						<span className="h-0.5 w-4 bg-muted-foreground" />
+						{compareLabel}
+						{!compareData
+							? " (loading)"
+							: compareData.length === 0 && " (no data)"}
+					</span>
+				</div>
+			)}
+			{hoveredPoint && (
+				<p className="text-muted-foreground text-xs font-mono">
+					{hoveredPoint.LapDistPct?.toFixed(1)}% dist
+				</p>
+			)}
 		</div>
 	);
 }

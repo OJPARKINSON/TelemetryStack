@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { FeatureCollection } from "geojson";
+import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 
@@ -20,7 +21,12 @@ import {
 	telemetryFetcher,
 } from "../../lib/Fetch";
 import { formatLapTime } from "../../lib/format";
-import { isSessionType, type SessionType } from "../../lib/sessions";
+import {
+	isSessionType,
+	SESSION_TYPES,
+	type SessionType,
+	sessionTypeLabel,
+} from "../../lib/sessions";
 import type {
 	LapSummary,
 	TelemetryDataPoint,
@@ -34,16 +40,29 @@ export const Route = createFileRoute("/$sessionId")({
 	): {
 		lapId: number;
 		type: SessionType;
-	} => ({
-		lapId: Number(search.lapId) || 1,
-		type: isSessionType(search.type) ? search.type : "RACE",
-	}),
+		compareLap?: number;
+		compareType?: SessionType;
+	} => {
+		const type = isSessionType(search.type) ? search.type : "RACE";
+		const compareLap = Number(search.compareLap) || undefined;
+		return {
+			lapId: Number(search.lapId) || 1,
+			type,
+			compareLap,
+			compareType:
+				compareLap === undefined
+					? undefined
+					: isSessionType(search.compareType)
+						? search.compareType
+						: type,
+		};
+	},
 });
 
 function SessionPage() {
 	const nav = useNavigate();
 	const { sessionId } = Route.useParams();
-	const { lapId, type } = Route.useSearch();
+	const { lapId, type, compareLap, compareType } = Route.useSearch();
 	const { lapsByType, lapsError } = useSessionLaps(sessionId);
 	const laps = lapsByType[type];
 	// A lap this session type doesn't have opens its first lap instead.
@@ -59,10 +78,37 @@ function SessionPage() {
 		telemetryFetcher,
 		{ keepPreviousData: true },
 	);
+	// Stepping onto the compared lap pauses the comparison; there is nothing to compare it with.
+	const compare =
+		compareLap !== undefined &&
+		compareType &&
+		!(compareLap === currentLapId && compareType === type)
+			? { lap: compareLap, type: compareType }
+			: undefined;
+	const { data: compareData } = useSWR<TelemetryRes, Error>(
+		compare
+			? `/api/sessions/${sessionId}/laps/${compare.lap}?type=${compare.type}`
+			: null,
+		telemetryFetcher,
+	);
+
 	const handleLapChange = (newLapId: number) => {
 		nav({
 			to: ".",
 			search: (prev) => ({ ...prev, lapId: newLapId }),
+			replace: true,
+		});
+	};
+
+	const handleCompareChange = (value: string) => {
+		const [newType, newLap] = value.split(":");
+		nav({
+			to: ".",
+			search: (prev) => ({
+				...prev,
+				compareLap: newLap ? Number(newLap) : undefined,
+				compareType: newLap ? (newType as SessionType) : undefined,
+			}),
 			replace: true,
 		});
 	};
@@ -82,6 +128,9 @@ function SessionPage() {
 			laps={lapsError ? [] : laps}
 			lapsByType={lapsByType}
 			onLapChange={handleLapChange}
+			compare={compare}
+			compareData={compareData?.dataWithGPSCoordinates ?? undefined}
+			onCompareChange={handleCompareChange}
 		/>
 	);
 }
@@ -114,6 +163,9 @@ interface SessionPageInnerProps {
 	laps: number[] | undefined;
 	lapsByType: Partial<Record<SessionType, number[]>>;
 	onLapChange: (lapId: number) => void;
+	compare: { lap: number; type: SessionType } | undefined;
+	compareData: TelemetryDataPoint[] | undefined;
+	onCompareChange: (value: string) => void;
 }
 
 function SessionPageInner({
@@ -126,6 +178,9 @@ function SessionPageInner({
 	laps,
 	lapsByType,
 	onLapChange,
+	compare,
+	compareData,
+	onCompareChange,
 }: SessionPageInnerProps) {
 	const [lapTableOpen, setLapTableOpen] = useState(false);
 	const { data: lapSummaries, error: lapSummariesError } = useSWR<
@@ -168,6 +223,12 @@ function SessionPageInner({
 
 	const data = dataWithGPSCoordinates as TelemetryDataPoint[];
 	const lapTime = officialTime ?? trackInfo?.lapTime;
+	// The header already names the session type, so only spell it out across types.
+	const lapName = (lapType: SessionType, lap: number) =>
+		compare && compare.type !== type
+			? `${sessionTypeLabel(lapType)} lap ${lap}`
+			: `Lap ${lap}`;
+
 	return (
 		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
 			<Header
@@ -194,6 +255,30 @@ function SessionPageInner({
 				}
 				after={
 					<>
+						<div className="relative">
+							<select
+								aria-label="Compare"
+								value={compare ? `${compare.type}:${compare.lap}` : ""}
+								onChange={(e) => onCompareChange(e.currentTarget.value)}
+								className="appearance-none rounded-md border border-border bg-card py-1.5 pr-7 pl-2 text-foreground text-xs"
+							>
+								<option value="">Compare</option>
+								{SESSION_TYPES.map(({ type: optionType, label }) => (
+									<optgroup key={optionType} label={label}>
+										{lapsByType[optionType]
+											?.filter(
+												(lap) => optionType !== type || lap !== currentLapId,
+											)
+											.map((lap) => (
+												<option key={lap} value={`${optionType}:${lap}`}>
+													Lap {lap}
+												</option>
+											))}
+									</optgroup>
+								))}
+							</select>
+							<ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+						</div>
 						<LapExport sessionId={sessionId} lapId={currentLapId} type={type} />
 					</>
 				}
@@ -236,6 +321,9 @@ function SessionPageInner({
 					onHover={handleChartHover}
 					onMouseLeave={handleChartMouseLeave}
 					loading={loading}
+					lapLabel={lapName(type, currentLapId)}
+					compareData={compareData}
+					compareLabel={compare && lapName(compare.type, compare.lap)}
 				/>
 			</div>
 			<TrackStatsFooter data={data} loading={loading} />

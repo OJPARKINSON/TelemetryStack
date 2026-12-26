@@ -1,6 +1,7 @@
 import { memo, useCallback } from "react";
 import {
 	CartesianGrid,
+	DefaultZIndexes,
 	Line,
 	LineChart,
 	ReferenceLine,
@@ -10,16 +11,19 @@ import {
 	YAxis,
 } from "recharts";
 import { formatLapTime } from "../lib/format";
-import type { TelemetryDataPoint } from "../lib/types";
+import type { ComparedPoint } from "../lib/compareLaps";
 import { ChartCard } from "./ChartCard";
-import type { ChartConfig } from "../lib/chartConfigs";
+import { type ChartConfig, GAP_CONFIG } from "../lib/chartConfigs";
 
 interface TelemetryChartProps {
 	config: ChartConfig;
-	chartData: TelemetryDataPoint[];
+	chartData: ComparedPoint[];
+	compareLabel?: string;
 	ReferenceLineX: number;
 	/** LapDistPct range to show; the whole lap when undefined. */
 	xDomain?: [number, number];
+	/** Marks where each sector starts (0-1) in place of the vertical grid lines. */
+	sectorStartPct?: number[];
 	onHover?: (index: number | null) => void;
 	showTooltip: boolean;
 	onHoverChart: (dataKey: string) => void;
@@ -29,27 +33,42 @@ function formatTick(value: number): string {
 	return Number.isInteger(value) ? String(value) : value.toFixed(0);
 }
 
+function formatGapTick(value: number): string {
+	return value.toFixed(1);
+}
+
+function formatValue(value: unknown, digits: number): string {
+	if (typeof value !== "number") return "—";
+	return Number.isInteger(value) ? String(value) : value.toFixed(digits);
+}
+
 const CHART_MARGIN = { top: 5, right: 5, left: 5, bottom: 5 };
 const X_AXIS_DOMAIN: ["dataMin", "dataMax"] = ["dataMin", "dataMax"];
 const Y_AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 10 };
 const Y_AXIS_LINE = { stroke: "var(--border)" };
 
-function CustomTooltip({ active, payload, config }: any) {
+function CustomTooltip({ active, payload, config, compareLabel }: any) {
 	if (active && payload?.length) {
-		const dataPoint = payload[0].payload as TelemetryDataPoint;
-		const value = payload[0].value;
+		const dataPoint = payload[0].payload as ComparedPoint;
+		const digits = config === GAP_CONFIG ? 2 : 1;
+		const other =
+			dataPoint.Compare?.[config.dataKey as keyof typeof dataPoint.Compare];
 
 		return (
 			<div className="rounded border border-border bg-card p-2 shadow-lg">
 				<p className="font-medium text-foreground text-xs">
 					{config.title}:{" "}
-					{typeof value === "number"
-						? Number.isInteger(value)
-							? value
-							: value.toFixed(1)
-						: "—"}{" "}
+					{formatValue(
+						dataPoint[config.dataKey as keyof ComparedPoint],
+						digits,
+					)}{" "}
 					{config.unit}
 				</p>
+				{compareLabel && other !== undefined && (
+					<p className="text-foreground text-xs">
+						{compareLabel}: {formatValue(other, digits)} {config.unit}
+					</p>
+				)}
 				<p className="text-xs text-muted-foreground">
 					Distance: {dataPoint.LapDistPct?.toFixed(1)} %
 				</p>
@@ -65,8 +84,10 @@ function CustomTooltip({ active, payload, config }: any) {
 export const TelemetryChart = memo(function TelemetryChart({
 	config,
 	chartData,
+	compareLabel,
 	ReferenceLineX,
 	xDomain,
+	sectorStartPct,
 	onHover,
 	showTooltip,
 	onHoverChart,
@@ -94,6 +115,7 @@ export const TelemetryChart = memo(function TelemetryChart({
 						strokeDasharray="3 3"
 						stroke="var(--border)"
 						opacity={0.3}
+						vertical={!sectorStartPct}
 					/>
 					<XAxis
 						dataKey="LapDistPct"
@@ -108,17 +130,50 @@ export const TelemetryChart = memo(function TelemetryChart({
 						tick={Y_AXIS_TICK}
 						axisLine={Y_AXIS_LINE}
 						tickLine={Y_AXIS_LINE}
-						tickFormatter={formatTick}
+						tickFormatter={config === GAP_CONFIG ? formatGapTick : formatTick}
 						width={40}
 					/>
 					{/* Synced charts still draw the cursor line; only the hovered one shows the popover */}
 					<Tooltip
 						isAnimationActive={false}
 						content={
-							showTooltip ? <CustomTooltip config={config} /> : () => null
+							showTooltip ? (
+								<CustomTooltip config={config} compareLabel={compareLabel} />
+							) : (
+								() => null
+							)
 						}
 					/>
 
+					{compareLabel && config !== GAP_CONFIG && (
+						<Line
+							type="linear"
+							dataKey={`Compare.${config.dataKey}`}
+							stroke="var(--muted-foreground)"
+							strokeWidth={1.5}
+							dot={false}
+							activeDot={false}
+							zIndex={DefaultZIndexes.line - 1} // behind the main lap
+							isAnimationActive={false}
+							connectNulls={false}
+						/>
+					)}
+					{sectorStartPct?.map((start, i) => (
+						<ReferenceLine
+							key={start}
+							x={start * 100}
+							stroke="var(--border)"
+							label={{
+								value: `S${i + 1}`,
+								position: "insideTopLeft",
+								fill: "var(--muted-foreground)",
+								fontSize: 9,
+							}}
+						/>
+					))}
+					{config === GAP_CONFIG && (
+						<ReferenceLine y={0} stroke="var(--muted-foreground)" />
+					)}
 					<Line
 						type="linear"
 						dataKey={config.dataKey}
