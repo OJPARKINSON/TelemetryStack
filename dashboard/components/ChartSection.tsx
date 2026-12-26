@@ -1,13 +1,16 @@
-import React, { useState } from "react";
-import { CHART_CONFIGS, GAP_CONFIG } from "../lib/chartConfigs";
+import React from "react";
+import { CHART_LANES, GAP_LANE } from "../lib/chartConfigs";
 import type { ComparedPoint } from "../lib/compareLaps";
-import { CHART_GRID_CLASS } from "./ChartCard";
+import { CHART_FRAME_CLASS, ChartLane } from "./ChartLane";
 import { TelemetryChart } from "./TelemetryChart";
 
-/** `compareLabel` is set when telemetryData carries a second lap: overlays it and adds the time gap. */
+const LANES_WITH_GAP = [...CHART_LANES, GAP_LANE];
+
+/** `comparing` is set when telemetryData carries a second lap: overlays it and adds the time gap. */
 interface ChartSectionProps {
 	telemetryData: ComparedPoint[];
-	compareLabel?: string;
+	comparing: boolean;
+	hoveredIndex: number | null;
 	onMouseLeave?: () => void;
 	onHover?: (index: number | null) => void;
 	xDomain?: [number, number];
@@ -16,40 +19,35 @@ interface ChartSectionProps {
 
 const ChartSection = React.memo(function ChartSection({
 	telemetryData,
-	compareLabel,
+	comparing,
+	hoveredIndex,
 	onMouseLeave,
 	onHover,
 	xDomain,
 	sectorStartPct,
 }: ChartSectionProps) {
-	// One owner for the popover so two charts can never show it at once
-	const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+	const lanes = comparing ? LANES_WITH_GAP : CHART_LANES;
+	const point = hoveredIndex === null ? undefined : telemetryData[hoveredIndex];
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: na
 		<div
-			className={`${CHART_GRID_CLASS} animate-fade-in`}
-			onMouseLeave={() => {
-				setHoveredKey(null);
-				onMouseLeave?.();
-			}}
+			className={`${CHART_FRAME_CLASS} animate-fade-in`}
+			onMouseLeave={onMouseLeave}
 		>
-			{(compareLabel ? [...CHART_CONFIGS, GAP_CONFIG] : CHART_CONFIGS).map(
-				(config) => (
+			{lanes.map((lane, i) => (
+				<ChartLane key={lane.channels[0].dataKey} lane={lane} point={point}>
 					<TelemetryChart
-						onHover={onHover}
-						showTooltip={hoveredKey === config.dataKey}
-						onHoverChart={setHoveredKey}
-						key={config.dataKey}
-						config={config}
-						compareLabel={compareLabel}
+						channels={lane.channels}
 						chartData={telemetryData}
+						comparing={comparing}
 						xDomain={xDomain}
-						sectorStartPct={config === GAP_CONFIG ? sectorStartPct : undefined}
-						ReferenceLineX={telemetryData?.[0]?.LapDistPct ?? 0}
+						sectorStartPct={sectorStartPct}
+						showSectorNames={i === lanes.length - 1}
+						onHover={onHover}
 					/>
-				),
-			)}
+				</ChartLane>
+			))}
 		</div>
 	);
 });

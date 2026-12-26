@@ -1,3 +1,4 @@
+import { shownGear } from "./chartConfigs";
 import type { TelemetryDataPoint } from "./types";
 
 interface TrackBounds {
@@ -50,9 +51,9 @@ const processIRacingDataWithGPS = (
 				RPM: d.rpm || 0,
 				Throttle: d.throttle ? d.throttle * 100 : 0,
 				Brake: d.brake ? d.brake * 100 : 0,
-				Gear: d.gear || 0,
+				Gear: shownGear(d.gear || 0, d.speed || 0, points.at(-1)?.Gear ?? 0),
 				LapDistPct: d.lap_dist_pct ? d.lap_dist_pct * 100 : 0,
-				SteeringWheelAngle: d.steering_wheel_angle || 0,
+				SteeringWheelAngle: ((d.steering_wheel_angle || 0) * 180) / Math.PI,
 				Lat: lat,
 				Lon: lon,
 				VelocityX: d.velocity_x || 0,

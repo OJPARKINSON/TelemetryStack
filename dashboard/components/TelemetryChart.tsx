@@ -1,97 +1,57 @@
 import { memo, useCallback } from "react";
 import {
+	Area,
 	CartesianGrid,
-	DefaultZIndexes,
+	ComposedChart,
 	Line,
-	LineChart,
 	ReferenceLine,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
 	YAxis,
 } from "recharts";
-import { formatLapTime } from "../lib/format";
-import type { ComparedPoint } from "../lib/compareLaps";
-import { ChartCard } from "./ChartCard";
 import { type ChartConfig, GAP_CONFIG } from "../lib/chartConfigs";
+import type { ComparedPoint } from "../lib/compareLaps";
 
 interface TelemetryChartProps {
-	config: ChartConfig;
+	/** Drawn over each other, on the first one's scale. */
+	channels: ChartConfig[];
 	chartData: ComparedPoint[];
-	compareLabel?: string;
-	ReferenceLineX: number;
+	/** Overlays the other lap, dashed. */
+	comparing: boolean;
 	/** LapDistPct range to show; the whole lap when undefined. */
 	xDomain?: [number, number];
-	/** Marks where each sector starts (0-1) in place of the vertical grid lines. */
-	sectorStartPct?: number[];
+	/** Where each sector starts (0-1). */
+	sectorStartPct: number[];
+	showSectorNames: boolean;
 	onHover?: (index: number | null) => void;
-	showTooltip: boolean;
-	onHoverChart: (dataKey: string) => void;
 }
 
 function formatTick(value: number): string {
-	return Number.isInteger(value) ? String(value) : value.toFixed(0);
+	return Math.abs(value) >= 1000 ? `${value / 1000}k` : value.toFixed(0);
 }
 
 function formatGapTick(value: number): string {
 	return value.toFixed(1);
 }
 
-function formatValue(value: unknown, digits: number): string {
-	if (typeof value !== "number") return "—";
-	return Number.isInteger(value) ? String(value) : value.toFixed(digits);
-}
-
-const CHART_MARGIN = { top: 5, right: 5, left: 5, bottom: 5 };
+const CHART_MARGIN = { top: 7, right: 0, left: 0, bottom: 7 };
 // The whole lap, so a lap that stops early isn't stretched to fill the chart.
 const X_AXIS_DOMAIN: [number, number] = [0, 100];
-const Y_AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 10 };
-const Y_AXIS_LINE = { stroke: "var(--border)" };
-
-function CustomTooltip({ active, payload, config, compareLabel }: any) {
-	if (active && payload?.length) {
-		const dataPoint = payload[0].payload as ComparedPoint;
-		const digits = config === GAP_CONFIG ? 2 : 1;
-		const other =
-			dataPoint.Compare?.[config.dataKey as keyof typeof dataPoint.Compare];
-
-		return (
-			<div className="rounded border border-border bg-card p-2 shadow-lg">
-				<p className="font-medium text-foreground text-xs">
-					{config.title}:{" "}
-					{formatValue(
-						dataPoint[config.dataKey as keyof ComparedPoint],
-						digits,
-					)}{" "}
-					{config.unit}
-				</p>
-				{compareLabel && other !== undefined && (
-					<p className="text-foreground text-xs">
-						{compareLabel}: {formatValue(other, digits)} {config.unit}
-					</p>
-				)}
-				<p className="text-xs text-muted-foreground">
-					Distance: {dataPoint.LapDistPct?.toFixed(1)} %
-				</p>
-				<p className="text-xs text-muted-foreground">
-					Lap Time: {formatLapTime(dataPoint.LapCurrentLapTime)}
-				</p>
-			</div>
-		);
-	}
-	return null;
-}
+const AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 10 };
+const CURSOR = { stroke: "var(--foreground)", strokeWidth: 1 };
+const ACTIVE_DOT = { r: 3 };
+// The values are in the lane's readout; the tooltip only draws the synced cursor line.
+const noContent = () => null;
 
 export const TelemetryChart = memo(function TelemetryChart({
-	config,
+	channels,
 	chartData,
-	compareLabel,
-	ReferenceLineX,
-	xDomain,
+	comparing,
+	xDomain = X_AXIS_DOMAIN,
 	sectorStartPct,
+	showSectorNames,
 	onHover,
-	showTooltip,
-	onHoverChart,
 }: TelemetryChartProps) {
 	const handleMouseMove = useCallback(
 		(e: any) => {
@@ -102,98 +62,113 @@ export const TelemetryChart = memo(function TelemetryChart({
 		[onHover],
 	);
 
-	return (
-		<ChartCard config={config}>
-			<ResponsiveContainer width="100%" height="100%">
-				<LineChart
-					data={chartData}
-					margin={CHART_MARGIN}
-					syncId="telemetry-charts"
-					onMouseMove={handleMouseMove}
-					onMouseEnter={() => onHoverChart(config.dataKey)}
-				>
-					<CartesianGrid
-						strokeDasharray="3 3"
-						stroke="var(--border)"
-						opacity={0.3}
-						vertical={!sectorStartPct}
-					/>
-					<XAxis
-						dataKey="LapDistPct"
-						domain={xDomain ?? X_AXIS_DOMAIN}
-						allowDataOverflow
-						type="number"
-						scale="linear"
-						hide
-					/>
-					<YAxis
-						domain={config.yDomain}
-						tick={Y_AXIS_TICK}
-						axisLine={Y_AXIS_LINE}
-						tickLine={Y_AXIS_LINE}
-						tickFormatter={config === GAP_CONFIG ? formatGapTick : formatTick}
-						width={40}
-					/>
-					{/* Synced charts still draw the cursor line; only the hovered one shows the popover */}
-					<Tooltip
-						isAnimationActive={false}
-						content={
-							showTooltip ? (
-								<CustomTooltip config={config} compareLabel={compareLabel} />
-							) : (
-								() => null
-							)
-						}
-					/>
+	const [scale] = channels;
+	const isGap = scale === GAP_CONFIG;
+	const sectorTicks = sectorStartPct
+		.map((start) => start * 100)
+		.filter((start) => start >= xDomain[0] && start < xDomain[1]);
 
-					{compareLabel && config !== GAP_CONFIG && (
+	return (
+		<ResponsiveContainer width="100%" height="100%">
+			<ComposedChart
+				data={chartData}
+				margin={CHART_MARGIN}
+				syncId="telemetry-charts"
+				onMouseMove={handleMouseMove}
+			>
+				<CartesianGrid
+					strokeDasharray="3 3"
+					stroke="var(--border)"
+					opacity={0.5}
+					vertical={false}
+				/>
+				<XAxis
+					dataKey="LapDistPct"
+					domain={xDomain}
+					allowDataOverflow
+					type="number"
+					scale="linear"
+					hide={!showSectorNames}
+					height={16}
+					ticks={sectorTicks}
+					interval={0}
+					tickFormatter={(start: number) =>
+						`S${sectorStartPct.findIndex((s) => s * 100 === start) + 1}`
+					}
+					tick={AXIS_TICK}
+					axisLine={false}
+					tickLine={false}
+				/>
+				<YAxis
+					domain={scale.yDomain}
+					ticks={scale.ticks}
+					tickCount={4}
+					interval={0}
+					tick={AXIS_TICK}
+					axisLine={false}
+					tickLine={false}
+					tickFormatter={isGap ? formatGapTick : formatTick}
+					width={36}
+				/>
+				<Tooltip
+					isAnimationActive={false}
+					cursor={CURSOR}
+					content={noContent}
+				/>
+				{sectorTicks.map((start) => (
+					<ReferenceLine key={start} x={start} stroke="var(--border)" />
+				))}
+				{isGap && <ReferenceLine y={0} stroke="var(--muted-foreground)" />}
+
+				{/* The other lap first, so it sits behind the main one */}
+				{comparing &&
+					!isGap &&
+					channels.map(({ dataKey, color }) => (
 						<Line
-							type="linear"
-							dataKey={`Compare.${config.dataKey}`}
-							stroke="var(--muted-foreground)"
-							strokeWidth={1.5}
+							key={`Compare.${dataKey}`}
+							type={dataKey === "Gear" ? "stepAfter" : "linear"}
+							dataKey={`Compare.${dataKey}`}
+							stroke={color}
+							strokeWidth={1.2}
+							strokeDasharray="4 2"
+							strokeOpacity={0.6}
 							dot={false}
 							activeDot={false}
-							zIndex={DefaultZIndexes.line - 1} // behind the main lap
 							isAnimationActive={false}
 							connectNulls={false}
 						/>
-					)}
-					{sectorStartPct?.map((start, i) => (
-						<ReferenceLine
-							key={start}
-							x={start * 100}
-							stroke="var(--border)"
-							label={{
-								value: `S${i + 1}`,
-								position: "insideTopLeft",
-								fill: "var(--muted-foreground)",
-								fontSize: 9,
-							}}
-						/>
 					))}
-					{config === GAP_CONFIG && (
-						<ReferenceLine y={0} stroke="var(--muted-foreground)" />
-					)}
-					<Line
-						type="linear"
-						dataKey={config.dataKey}
-						stroke={config.color}
-						strokeWidth={1.5}
-						dot={false}
-						isAnimationActive={false}
-						connectNulls={false}
-					/>
-
-					<ReferenceLine
-						x={ReferenceLineX || 0}
-						stroke="var(--foreground)"
-						strokeWidth={1}
-						strokeDasharray="2 2"
-					/>
-				</LineChart>
-			</ResponsiveContainer>
-		</ChartCard>
+				{channels.map(({ dataKey, color, filled }) =>
+					filled ? (
+						<Area
+							key={dataKey}
+							type="linear"
+							dataKey={dataKey}
+							stroke={color}
+							strokeWidth={1.5}
+							fill={color}
+							fillOpacity={0.18}
+							dot={false}
+							activeDot={ACTIVE_DOT}
+							isAnimationActive={false}
+							connectNulls={false}
+						/>
+					) : (
+						<Line
+							key={dataKey}
+							type={dataKey === "Gear" ? "stepAfter" : "linear"}
+							dataKey={dataKey}
+							stroke={color}
+							strokeWidth={1.5}
+							dot={false}
+							activeDot={ACTIVE_DOT}
+							isAnimationActive={false}
+							connectNulls={false}
+						/>
+					),
+				)}
+			</ComposedChart>
+		</ResponsiveContainer>
 	);
 });
 

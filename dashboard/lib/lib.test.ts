@@ -1,6 +1,7 @@
 // Run with: node --test lib/lib.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { formatChannel, shownGear } from "./chartConfigs.ts";
 import {
 	breakAtJumps,
 	type ComparedPoint,
@@ -91,4 +92,18 @@ test("a tick keeps its own sector start when an earlier sector was not driven", 
 		sectorTicks(points, [0, 0.35, 0.7]).map((t) => t.startPct),
 		[0, 0.7],
 	);
+});
+
+test("a shift through neutral keeps the gear, a stopped car shows neutral", () => {
+	assert.equal(shownGear(0, 60, 4), 4);
+	assert.equal(shownGear(0, 0, 1), 0);
+	assert.equal(shownGear(-1, 60, 1), -1);
+});
+
+test("readout values", () => {
+	assert.equal(formatChannel("SteeringWheelAngle", -29.4), "29 R");
+	assert.equal(formatChannel("SteeringWheelAngle", 0.2), "0");
+	assert.equal(formatChannel("Gap", 0.861), "+0.86 slower");
+	assert.equal(formatChannel("Gear", 0), "N");
+	assert.equal(formatChannel("Speed", undefined), "—");
 });

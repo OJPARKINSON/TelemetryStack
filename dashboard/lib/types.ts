@@ -32,7 +32,7 @@ export interface TelemetryDataPoint {
 	Brake: number;
 	Gear: number;
 	LapDistPct: number;
-	SteeringWheelAngle: number; // Steering wheel angle in radians
+	SteeringWheelAngle: number; // Steering wheel angle in degrees, left is positive
 	Lat: number; // Latitude in decimal degrees
 	Lon: number; // Longitude in decimal degrees
 	VelocityX: number; // X velocity in m/s

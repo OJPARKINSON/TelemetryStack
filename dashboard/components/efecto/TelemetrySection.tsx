@@ -2,6 +2,7 @@ import type { FeatureCollection } from "geojson";
 import React, { useMemo, useState } from "react";
 
 import { breakAtJumps, compareLaps } from "../../lib/compareLaps";
+import { formatLapTime } from "../../lib/format";
 import type { TelemetryDataPoint } from "../../lib/types";
 import { SectorBar } from "./SectorBar";
 import { TelemetryChartsSkeleton } from "./Skeleton";
@@ -115,7 +116,8 @@ export default function TelemetrySection({
 						<React.Suspense fallback={<TelemetryChartsSkeleton />}>
 							<ChartSection
 								telemetryData={chartData}
-								compareLabel={compareData?.length ? compareLabel : undefined}
+								comparing={!!compareLabel && !!compareData?.length}
+								hoveredIndex={hoveredIndex}
 								onMouseLeave={onMouseLeave}
 								onHover={onHover}
 								xDomain={sectorRange ?? undefined}
@@ -163,11 +165,11 @@ function ChannelsHeader({
 			{compareLabel && (
 				<div className="flex items-center gap-4 text-muted-foreground text-xs">
 					<span className="flex items-center gap-1.5">
-						<span className="h-0.5 w-4 bg-orange-500" />
-						{lapLabel} (in color)
+						<span className="w-4 border-foreground border-t-2" />
+						{lapLabel}
 					</span>
 					<span className="flex items-center gap-1.5">
-						<span className="h-0.5 w-4 bg-muted-foreground" />
+						<span className="w-4 border-muted-foreground border-t-2 border-dashed" />
 						{compareLabel}
 						{!compareData
 							? " (loading)"
@@ -177,7 +179,8 @@ function ChannelsHeader({
 			)}
 			{hoveredPoint && (
 				<p className="text-muted-foreground text-xs font-mono">
-					{hoveredPoint.LapDistPct?.toFixed(1)}% dist
+					{hoveredPoint.LapDistPct?.toFixed(1)}% dist ·{" "}
+					{formatLapTime(hoveredPoint.LapCurrentLapTime)}
 				</p>
 			)}
 		</div>

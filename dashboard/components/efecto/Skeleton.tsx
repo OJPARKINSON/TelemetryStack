@@ -1,6 +1,6 @@
-import { CHART_CONFIGS } from "../../lib/chartConfigs";
+import { CHART_LANES } from "../../lib/chartConfigs";
 import { cn } from "../../lib/utils";
-import { CHART_GRID_CLASS, ChartCard } from "../ChartCard";
+import { CHART_FRAME_CLASS, ChartLane } from "../ChartLane";
 
 /**
  * Inline placeholder bar. Put it inside the same text element the real value
@@ -19,16 +19,16 @@ export function Bar({ className }: { className?: string }) {
 	);
 }
 
-/** The real chart cards with a pulsing box where the plot goes. */
+/** The real chart lanes with a pulsing box where each plot goes. */
 export function TelemetryChartsSkeleton() {
 	return (
-		<div className={CHART_GRID_CLASS} aria-busy>
-			{CHART_CONFIGS.map((config) => (
-				<ChartCard key={config.dataKey} config={config}>
-					<div className="h-full pb-1">
+		<div className={CHART_FRAME_CLASS} aria-busy>
+			{CHART_LANES.map((lane) => (
+				<ChartLane key={lane.channels[0].dataKey} lane={lane}>
+					<div className="h-full p-1.5">
 						<div className="h-full rounded bg-secondary/50 animate-pulse" />
 					</div>
-				</ChartCard>
+				</ChartLane>
 			))}
 		</div>
 	);
