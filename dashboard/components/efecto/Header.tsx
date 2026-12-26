@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { Bar } from "./Skeleton";
 
 interface HeaderProps {
@@ -7,28 +8,30 @@ interface HeaderProps {
 	sessionNum: string;
 	currentLapId: number;
 	/** Undefined while the lap list loads. */
-	totalLaps?: number;
+	laps?: number[];
 	/** Undefined while loading. */
 	lapTime?: string;
-	onPrevLap: () => void;
-	onNextLap: () => void;
 	onLapChange: (lapId: number) => void;
+	/** Controls to the left of the lap picker. */
+	before?: ReactNode;
 }
 
 export const Header = ({
 	trackName,
 	sessionNum,
 	currentLapId,
-	totalLaps,
+	laps,
 	lapTime,
-	onPrevLap,
-	onNextLap,
 	onLapChange,
+	before,
 }: HeaderProps) => {
+	const prevLap = laps?.findLast((lap) => lap < currentLapId);
+	const nextLap = laps?.find((lap) => lap > currentLapId);
+
 	// Commit on Enter/blur, not per keystroke, so typing "20" doesn't load lap 2 first
 	const commitLap = (input: HTMLInputElement) => {
 		const lap = Math.round(Number(input.value));
-		if (totalLaps && lap >= 1 && lap <= totalLaps && lap !== currentLapId) {
+		if (laps?.includes(lap) && lap !== currentLapId) {
 			onLapChange(lap);
 		} else {
 			input.value = String(currentLapId);
@@ -36,7 +39,7 @@ export const Header = ({
 	};
 
 	return (
-		<div className="flex items-center justify-between px-8 py-4 border-b border-border w-full bg-background">
+		<div className="flex flex-wrap items-center justify-between gap-3 whitespace-nowrap px-8 py-4 border-b border-border w-full bg-background">
 			<div className="flex items-center gap-6">
 				<Link to="/">
 					<div className="flex items-center gap-2.5">
@@ -54,11 +57,13 @@ export const Header = ({
 				</Link>
 			</div>
 			<div className="flex items-center gap-4">
+				{before}
 				<div className="flex items-center gap-0 rounded-lg border border-border overflow-hidden bg-card">
 					<button
 						type="button"
-						onClick={onPrevLap}
-						disabled={currentLapId <= 1}
+						aria-label="Previous lap"
+						onClick={() => prevLap !== undefined && onLapChange(prevLap)}
+						disabled={prevLap === undefined}
 						className="px-2 py-1.5 flex items-center justify-center border-r border-border hover:bg-secondary transition-colors disabled:opacity-30"
 					>
 						<p className="text-muted-foreground text-xs">←</p>
@@ -71,10 +76,10 @@ export const Header = ({
 								type="number"
 								inputMode="numeric"
 								aria-label="Lap number"
-								min={1}
-								max={totalLaps}
+								min={laps?.[0]}
+								max={laps?.at(-1)}
 								defaultValue={currentLapId}
-								disabled={!totalLaps}
+								disabled={!laps?.length}
 								onFocus={(e) => e.currentTarget.select()}
 								onBlur={(e) => commitLap(e.currentTarget)}
 								onKeyDown={(e) => {
@@ -87,7 +92,7 @@ export const Header = ({
 								className="w-[4ch] bg-secondary rounded px-1 py-0.5 border border-border text-foreground text-xs font-mono font-semibold text-center outline-none focus:border-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 							/>
 							<p className="text-muted-foreground text-xs font-mono min-w-[4ch]">
-								/ {totalLaps ?? <Bar className="w-[2ch]" />}
+								/ {laps ? (laps.at(-1) ?? 0) : <Bar className="w-[2ch]" />}
 							</p>
 						</div>
 						<div className="h-3 w-px bg-border" />
@@ -97,8 +102,9 @@ export const Header = ({
 					</div>
 					<button
 						type="button"
-						onClick={onNextLap}
-						disabled={currentLapId >= (totalLaps ?? 0)}
+						aria-label="Next lap"
+						onClick={() => nextLap !== undefined && onLapChange(nextLap)}
+						disabled={nextLap === undefined}
 						className="px-2 py-1.5 flex items-center justify-center border-l border-border hover:bg-secondary transition-colors disabled:opacity-30"
 					>
 						<p className="text-muted-foreground text-xs">→</p>

@@ -1,22 +1,26 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { DatabaseConnectionError } from "../../components/efecto/ErrorStates";
 import { StatBox } from "../../components/efecto/StatBox";
 import SessionSelector, {
-	type Session,
 	SessionSelectorSkeleton,
 } from "../../components/SessionSelector";
 import { fetcher } from "../../lib/Fetch";
+import {
+	groupSessions,
+	type Session,
+	type SessionRow,
+} from "../../lib/sessions";
 
 function RouteComponent() {
-	const { data, error, isLoading } = useSWR<Session[], Error>(
+	const { data, error, isLoading } = useSWR<SessionRow[], Error>(
 		"/api/sessions",
 		fetcher,
 	);
 	const [activeTrack, setActiveTrack] = useState<string | null>(null);
 
-	const sessions = data ?? [];
+	const sessions = useMemo(() => groupSessions(data ?? []), [data]);
 	const sessionsByTrack = sessions.reduce(
 		(acc, session) => {
 			const track = session.track_name || "Unknown";
@@ -31,10 +35,7 @@ function RouteComponent() {
 		? sessions.filter((s) => (s.track_name || "Unknown") === activeTrack)
 		: sessions;
 
-	const totalLaps = sessions.reduce(
-		(sum, s) => sum + Number(s.max_lap_id || 0),
-		0,
-	);
+	const totalLaps = (data ?? []).reduce((sum, row) => sum + row.lap_count, 0);
 
 	const trackNames = Object.keys(sessionsByTrack);
 

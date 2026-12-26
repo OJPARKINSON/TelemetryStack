@@ -1,17 +1,9 @@
-import { Link } from "@tanstack/react-router";
-import { cn } from "../lib/utils";
+import type { Session } from "../lib/sessions";
+import { SessionTypeSwitch } from "./efecto/SessionTypeSwitch";
 import { Bar } from "./efecto/Skeleton";
 
 // Shared by the real rows and the skeleton rows so their height always matches.
 const ROW_CLASS = "flex items-center px-8 py-3.5 border-b border-border";
-
-export interface Session {
-	last_updated: string;
-	max_lap_id: string;
-	session_id: string;
-	session_name: string;
-	track_name: string;
-}
 
 interface SessionSelectorProps {
 	sessions: Session[];
@@ -51,16 +43,7 @@ export default function SessionSelector({ sessions }: SessionSelectorProps) {
 	return (
 		<div className="flex flex-col">
 			{sessions.map((session) => (
-				<Link
-					key={session.session_id}
-					to="/$sessionId"
-					params={{ sessionId: session.session_id }}
-					search={{ lapId: 1 }}
-					className={cn(
-						ROW_CLASS,
-						"group hover:bg-secondary/50 transition-colors",
-					)}
-				>
+				<div key={session.session_id} className={ROW_CLASS}>
 					<div className="flex items-center gap-3 flex-1">
 						<div className="w-8 h-8 rounded-md bg-secondary flex items-center justify-center border border-border">
 							<span className="text-foreground text-xs font-semibold">
@@ -77,28 +60,21 @@ export default function SessionSelector({ sessions }: SessionSelectorProps) {
 						</div>
 					</div>
 					<div className="flex items-center gap-8">
-						<div className="flex items-center gap-1.5">
-							<span className="text-foreground text-sm font-mono font-semibold">
-								{session.max_lap_id}
-							</span>
-							<span className="text-muted-foreground text-xs">laps</span>
-						</div>
 						<div className="flex items-center gap-2">
-							<span className="text-muted-foreground text-xs">
+							<span className="w-20 text-right text-muted-foreground text-xs">
 								{formatDate(session.last_updated)}
 							</span>
 							<div className="h-3 w-px bg-border" />
-							<span className="text-muted-foreground text-xs">
+							<span className="w-20 text-muted-foreground text-xs">
 								{formatRelativeTime(session.last_updated)}
 							</span>
 						</div>
-						<div className="px-3 py-1.5 rounded-md bg-secondary border border-border group-hover:bg-primary group-hover:text-primary-foreground group-hover:border-primary transition-colors">
-							<span className="text-foreground text-xs font-medium group-hover:text-primary-foreground">
-								Analyze
-							</span>
-						</div>
+						<SessionTypeSwitch
+							sessionId={session.session_id}
+							laps={session.laps}
+						/>
 					</div>
-				</Link>
+				</div>
 			))}
 		</div>
 	);
@@ -132,11 +108,7 @@ export function SessionSelectorSkeleton({ rows = 12 }: { rows?: number }) {
 						<span className="text-xs">
 							<Bar className="w-40" />
 						</span>
-						<div className="px-3 py-1.5 rounded-md bg-secondary/50 border border-border">
-							<span className="text-muted-foreground/50 text-xs font-medium">
-								Analyze
-							</span>
-						</div>
+						<div className="h-[30px] w-72 rounded-md border border-border bg-secondary/50 text-xs" />
 					</div>
 				</div>
 			))}

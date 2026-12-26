@@ -19,13 +19,14 @@ SELECT session_num, track_name, session_time,
          lat_accel,
          fuel_level, lap_current_lap_time, player_car_position
 FROM TelemetryTicks
-WHERE session_name = 'RACE' AND session_id = $1 AND lap_id = $2
+WHERE session_id = $1 AND lap_id = $2 AND session_name = $3
 ORDER BY session_time ASC
 `
 
 type GetLapTelemetryParams struct {
-	SessionID pgtype.Text `json:"session_id"`
-	LapID     pgtype.Int4 `json:"lap_id"`
+	SessionID   pgtype.Text `json:"session_id"`
+	LapID       pgtype.Int4 `json:"lap_id"`
+	SessionName pgtype.Text `json:"session_name"`
 }
 
 type GetLapTelemetryRow struct {
@@ -51,7 +52,7 @@ type GetLapTelemetryRow struct {
 }
 
 func (q *Queries) GetLapTelemetry(ctx context.Context, arg GetLapTelemetryParams) ([]GetLapTelemetryRow, error) {
-	rows, err := q.db.Query(ctx, getLapTelemetry, arg.SessionID, arg.LapID)
+	rows, err := q.db.Query(ctx, getLapTelemetry, arg.SessionID, arg.LapID, arg.SessionName)
 	if err != nil {
 		return nil, err
 	}

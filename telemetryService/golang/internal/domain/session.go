@@ -6,7 +6,7 @@ type Session struct {
 	SessionID   string    `json:"session_id"`
 	TrackName   string    `json:"track_name"`
 	SessionName string    `json:"session_name"`
-	MaxLapID    int       `json:"max_lap_id"`
+	LapCount    int       `json:"lap_count"`
 	LastUpdated time.Time `json:"last_updated"`
 }
 

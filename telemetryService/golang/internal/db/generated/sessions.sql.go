@@ -12,8 +12,9 @@ import (
 )
 
 const listSessions = `-- name: ListSessions :many
-SELECT session_id, track_name, session_name, MAX(CAST(lap_id AS INT))::int AS max_lap_id, MAX(timestamp) as last_updated FROM TelemetryTicks
-WHERE session_name = 'RACE' AND lap_id > 0
+SELECT session_id, track_name, session_name, COUNT(DISTINCT lap_id) AS lap_count, MAX(timestamp) as last_updated FROM TelemetryTicks
+WHERE session_name IN ('PRACTICE', 'QUALIFY', 'RACE') AND lap_id > 0
+  AND session_id <> '0' -- offline files all share ID 0, so their laps are mixed together
 GROUP BY session_id, track_name, session_name
 ORDER BY last_updated DESC
 `
@@ -22,7 +23,7 @@ type ListSessionsRow struct {
 	SessionID   pgtype.Text `json:"session_id"`
 	TrackName   pgtype.Text `json:"track_name"`
 	SessionName pgtype.Text `json:"session_name"`
-	MaxLapID    int32       `json:"max_lap_id"`
+	LapCount    int64       `json:"lap_count"`
 	LastUpdated interface{} `json:"last_updated"`
 }
 
@@ -39,7 +40,7 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 			&i.SessionID,
 			&i.TrackName,
 			&i.SessionName,
-			&i.MaxLapID,
+			&i.LapCount,
 			&i.LastUpdated,
 		); err != nil {
 			return nil, err

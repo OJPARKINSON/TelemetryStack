@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { DatabaseUnavailableError } from "../../components/efecto/ErrorStates";
 import { Header } from "../../components/efecto/Header";
 import { SessionStats } from "../../components/efecto/SessionStats";
+import { SessionTypeSwitch } from "../../components/efecto/SessionTypeSwitch";
 import TelemetrySection from "../../components/efecto/TelemetrySection";
 import { TrackStatsFooter } from "../../components/efecto/TrackStatsFooter";
 import { useChartHover } from "../../hooks/useChartHover";
@@ -17,6 +18,7 @@ import {
 	telemetryFetcher,
 } from "../../lib/Fetch";
 import { formatLapTime } from "../../lib/format";
+import { isSessionType, type SessionType } from "../../lib/sessions";
 import type { TelemetryDataPoint, TrackInfo } from "../../lib/types";
 
 export const Route = createFileRoute("/$sessionId")({
@@ -25,16 +27,21 @@ export const Route = createFileRoute("/$sessionId")({
 		search: Record<string, unknown>,
 	): {
 		lapId: number;
+		type: SessionType;
 	} => ({
-		lapId: Number(search?.lapId) || 1,
+		lapId: Number(search.lapId) || 1,
+		type: isSessionType(search.type) ? search.type : "RACE",
 	}),
 });
 
 function SessionPage() {
 	const nav = useNavigate();
 	const { sessionId } = Route.useParams();
-	const { lapId } = Route.useSearch();
-	const currentLapId = lapId || 1;
+	const { lapId, type } = Route.useSearch();
+	const { lapsByType, lapsError } = useSessionLaps(sessionId);
+	const laps = lapsByType[type];
+	// A lap this session type doesn't have opens its first lap instead.
+	const currentLapId = laps?.length && !laps.includes(lapId) ? laps[0] : lapId;
 
 	const {
 		data: telemetryData,
@@ -42,19 +49,10 @@ function SessionPage() {
 		isLoading,
 		isValidating,
 	} = useSWR<TelemetryRes, Error>(
-		`/api/sessions/${sessionId}/laps/${currentLapId}`,
+		`/api/sessions/${sessionId}/laps/${currentLapId}?type=${type}`,
 		telemetryFetcher,
 		{ keepPreviousData: true },
 	);
-
-	const { data: availableLaps, error: lapsError } = useSWR<
-		Array<number>,
-		Error
-	>(`/api/sessions/${sessionId}/laps`, fetcher);
-
-	// Undefined while the lap list loads; 0 if it failed.
-	const totalLaps = lapsError ? 0 : availableLaps?.length;
-
 	const handleLapChange = (newLapId: number) => {
 		nav({
 			to: ".",
@@ -74,10 +72,30 @@ function SessionPage() {
 			isValidating={isValidating}
 			sessionId={sessionId}
 			currentLapId={currentLapId}
-			totalLaps={totalLaps}
+			type={type}
+			laps={lapsError ? [] : laps}
+			lapsByType={lapsByType}
 			onLapChange={handleLapChange}
 		/>
 	);
+}
+
+/** Lap numbers of every session type; a type stays undefined until its list has loaded. */
+function useSessionLaps(sessionId: string) {
+	const url = (type: SessionType) =>
+		`/api/sessions/${sessionId}/laps?type=${type}`;
+	const practice = useSWR<number[], Error>(url("PRACTICE"), fetcher);
+	const quali = useSWR<number[], Error>(url("QUALIFY"), fetcher);
+	const race = useSWR<number[], Error>(url("RACE"), fetcher);
+	const lapsByType: Partial<Record<SessionType, number[]>> = {
+		PRACTICE: practice.data,
+		QUALIFY: quali.data,
+		RACE: race.data,
+	};
+	return {
+		lapsByType,
+		lapsError: practice.error ?? quali.error ?? race.error,
+	};
 }
 
 interface SessionPageInnerProps {
@@ -86,7 +104,9 @@ interface SessionPageInnerProps {
 	isValidating: boolean;
 	sessionId: string;
 	currentLapId: number;
-	totalLaps: number | undefined;
+	type: SessionType;
+	laps: number[] | undefined;
+	lapsByType: Partial<Record<SessionType, number[]>>;
 	onLapChange: (lapId: number) => void;
 }
 
@@ -96,7 +116,9 @@ function SessionPageInner({
 	isValidating,
 	sessionId,
 	currentLapId,
-	totalLaps,
+	type,
+	laps,
+	lapsByType,
 	onLapChange,
 }: SessionPageInnerProps) {
 	const [showLoading, setShowLoading] = useState(false);
@@ -115,7 +137,7 @@ function SessionPageInner({
 		useTelemetryData(telemetryData, sessionId, hoveredIndex);
 
 	const { data: racingLineData } = useSWR<FeatureCollection, Error>(
-		`/api/sessions/${sessionId}/laps/${currentLapId}/geojson`,
+		`/api/sessions/${sessionId}/laps/${currentLapId}/geojson?type=${type}`,
 		fetcherBR,
 		{ keepPreviousData: true },
 	);
@@ -128,7 +150,6 @@ function SessionPageInner({
 	);
 
 	const data = dataWithGPSCoordinates as TelemetryDataPoint[];
-
 	return (
 		<div className="flex flex-col bg-background border border-border w-full mx-auto min-h-screen">
 			<Header
@@ -137,16 +158,20 @@ function SessionPageInner({
 				}
 				sessionNum={sessionId}
 				currentLapId={currentLapId}
-				totalLaps={totalLaps}
+				laps={laps}
 				onLapChange={onLapChange}
 				lapTime={loading ? undefined : formatLapTime(trackInfo?.lapTime)}
-				onPrevLap={() => {
-					if (currentLapId > 1) onLapChange(currentLapId - 1);
-				}}
-				onNextLap={() => {
-					if (totalLaps && currentLapId < totalLaps)
-						onLapChange(currentLapId + 1);
-				}}
+				before={
+					<SessionTypeSwitch
+						sessionId={sessionId}
+						laps={{
+							PRACTICE: lapsByType.PRACTICE?.length,
+							QUALIFY: lapsByType.QUALIFY?.length,
+							RACE: lapsByType.RACE?.length,
+						}}
+						active={type}
+					/>
+				}
 			/>
 			<SessionStats
 				data={data}

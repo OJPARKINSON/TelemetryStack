@@ -28,7 +28,19 @@ func (s *Server) handleGetSessions(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, 200, sessions)
 }
 
-// /api/sessions/123456/laps
+// sessionNameParam reads ?type=, defaulting to RACE so links from before it existed keep working.
+func sessionNameParam(r *http.Request) (string, bool) {
+	switch name := r.URL.Query().Get("type"); name {
+	case "":
+		return "RACE", true
+	case "PRACTICE", "QUALIFY", "RACE":
+		return name, true
+	default:
+		return "", false
+	}
+}
+
+// /api/sessions/123456/laps?type=QUALIFY
 func (s *Server) handleGetLaps(w http.ResponseWriter, r *http.Request) {
 	sessionID := chi.URLParam(r, "sessionId")
 	if sessionID == "" {
@@ -36,7 +48,13 @@ func (s *Server) handleGetLaps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := s.sessions.ListLaps(r.Context(), sessionID)
+	sessionName, ok := sessionNameParam(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "Invalid session type")
+		return
+	}
+
+	rows, err := s.sessions.ListLaps(r.Context(), sessionID, sessionName)
 	if err != nil {
 		log.Println(err)
 		respondError(w, http.StatusInternalServerError, "Failed to fetch laps")
@@ -88,7 +106,13 @@ func (s *Server) handleGetTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lapData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID)
+	sessionName, ok := sessionNameParam(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "Invalid session type")
+		return
+	}
+
+	lapData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID, sessionName)
 	if err != nil {
 		log.Println(err)
 		respondError(w, http.StatusInternalServerError, "Failed to fetch lap data")
@@ -132,7 +156,13 @@ func (s *Server) handleGetTelemetryGeoJson(w http.ResponseWriter, r *http.Reques
 
 	options := geojson.ConversionOptions{}
 
-	lapData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID)
+	sessionName, ok := sessionNameParam(r)
+	if !ok {
+		respondError(w, http.StatusBadRequest, "Invalid session type")
+		return
+	}
+
+	lapData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID, sessionName)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to fetch lap data")
 		return
@@ -153,7 +183,7 @@ func (s *Server) handleSyncLap(w http.ResponseWriter, r *http.Request) {
 	sessionID := chi.URLParam(r, "sessionId")
 	lapID := chi.URLParam(r, "lapId")
 
-	sessionData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID)
+	sessionData, err := s.sessions.GetLapTelemetry(r.Context(), sessionID, lapID, "RACE")
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to fetch lap data")
 		return

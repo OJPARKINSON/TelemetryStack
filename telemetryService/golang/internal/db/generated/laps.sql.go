@@ -13,12 +13,17 @@ import (
 
 const listLaps = `-- name: ListLaps :many
 SELECT DISTINCT CAST(lap_id AS INT) AS lap_id FROM TelemetryTicks
-WHERE session_id = $1
+WHERE session_id = $1 AND session_name = $2 AND lap_id > 0
 ORDER BY lap_id
 `
 
-func (q *Queries) ListLaps(ctx context.Context, sessionID pgtype.Text) ([]int32, error) {
-	rows, err := q.db.Query(ctx, listLaps, sessionID)
+type ListLapsParams struct {
+	SessionID   pgtype.Text `json:"session_id"`
+	SessionName pgtype.Text `json:"session_name"`
+}
+
+func (q *Queries) ListLaps(ctx context.Context, arg ListLapsParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listLaps, arg.SessionID, arg.SessionName)
 	if err != nil {
 		return nil, err
 	}

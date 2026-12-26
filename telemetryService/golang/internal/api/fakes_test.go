@@ -41,6 +41,7 @@ type fakeSessions struct {
 	mu       sync.Mutex
 	tracks   map[string]domain.Track
 	lapTrack map[string]string // "session/lap" -> track_id
+	asked    string            // session name of the last lap query
 }
 
 func (f *fakeSessions) UpsertTrack(_ context.Context, t domain.Track) error {
@@ -74,4 +75,14 @@ func (f *fakeSessions) GetLapTrackID(_ context.Context, sessionID, lapID string)
 		return "", domain.ErrNotFound
 	}
 	return id, nil
+}
+
+func (f *fakeSessions) ListLaps(_ context.Context, _, sessionName string) ([]domain.Lap, error) {
+	f.asked = sessionName
+	return nil, nil
+}
+
+func (f *fakeSessions) GetLapTelemetry(_ context.Context, _, _, sessionName string) ([]domain.TelemetryPoint, error) {
+	f.asked = sessionName
+	return nil, nil
 }
