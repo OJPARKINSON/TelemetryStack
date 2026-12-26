@@ -223,5 +223,8 @@ export const telemetryFetcher = (url: string) =>
 			"Content-Type": "application/json",
 		},
 	}).then(async (res) => {
+		if (!res.ok) {
+			throw new Error(`HTTP error! status: ${res.status} - ${res.statusText}`);
+		}
 		return processIRacingDataWithGPS(await res.json());
 	});
