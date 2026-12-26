@@ -1,4 +1,4 @@
-FROM ghcr.io/pnpm/pnpm:12.9.1 AS web
+FROM ghcr.io/pnpm/pnpm:12.31.0 AS web
 WORKDIR /app
 ENV VITE_BASE_PATH=/dashboard/ npm_config_store_dir=/pnpm/store
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
