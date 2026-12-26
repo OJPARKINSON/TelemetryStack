@@ -1,7 +1,12 @@
 // Run with: node --test lib/lib.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ComparedPoint, compareLaps } from "./compareLaps.ts";
+import {
+	breakAtJumps,
+	type ComparedPoint,
+	compareLaps,
+} from "./compareLaps.ts";
+import { sectorTicks } from "./sectorTicks.ts";
 import { groupSessions, type SessionRow } from "./sessions.ts";
 import type { TelemetryDataPoint } from "./types.ts";
 
@@ -54,6 +59,11 @@ test("a lap reset to the pits ends where the car stopped driving", () => {
 
 	const resetVsFull = compareLaps(reset, full);
 	assert.ok(resetVsFull.slice(17).every((p) => p.Gap === undefined));
+
+	assert.deepEqual(
+		breakAtJumps(reset).map((p) => p.Speed),
+		[...Array(17).fill(90), undefined, 0],
+	);
 });
 
 test("a session's types share one entry", () => {
@@ -70,5 +80,15 @@ test("a session's types share one entry", () => {
 			["1", { RACE: 24, QUALIFY: 2 }],
 			["2", { RACE: 9 }],
 		],
+	);
+});
+
+test("a tick keeps its own sector start when an earlier sector was not driven", () => {
+	const points = lap(100, 0, 100)
+		.map((p) => ({ ...p, Lat: 52, Lon: p.LapDistPct / 1000 }))
+		.filter((p) => p.LapDistPct < 20 || p.LapDistPct > 50);
+	assert.deepEqual(
+		sectorTicks(points, [0, 0.35, 0.7]).map((t) => t.startPct),
+		[0, 0.7],
 	);
 });

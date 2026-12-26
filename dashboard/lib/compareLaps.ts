@@ -23,6 +23,14 @@ function isJump(a: TelemetryDataPoint, b: TelemetryDataPoint): boolean {
 	return Math.abs(b.LapDistPct - a.LapDistPct) > JUMP_PCT;
 }
 
+/** Blanks the channels where the car jumped, so charts don't draw a line across track it never drove. */
+export function breakAtJumps(points: ComparedPoint[]): ComparedPoint[] {
+	const blank = Object.fromEntries(COMPARED.map((key) => [key, undefined]));
+	return points.map((p, i) =>
+		i > 0 && isJump(points[i - 1], p) ? { ...p, ...blank } : p,
+	);
+}
+
 /**
  * Index range of the lap proper. The first and last ticks can still sit on the
  * other side of the line, which shows up as LapDistPct wrapping from 100 to 0.

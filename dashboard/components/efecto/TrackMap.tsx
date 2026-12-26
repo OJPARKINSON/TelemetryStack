@@ -116,11 +116,10 @@ export function TrackMap({
 						{racingLineData && (
 							<MemoizedRacingLine dataWithGPSCoordinates={racingLineData} />
 						)}
-						{ticks.map((coordinates, i) => (
+						{ticks.map(({ startPct, coordinates }) => (
 							<MapRoute
-								// biome-ignore lint/suspicious/noArrayIndexKey: ticks are positional, one per sector start
-								key={i}
-								id={`sector-tick-${i}`}
+								key={startPct}
+								id={`sector-tick-${startPct}`}
 								coordinates={coordinates}
 								color="#ffffff"
 								width={2}

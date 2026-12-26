@@ -1,7 +1,7 @@
 import type { FeatureCollection } from "geojson";
 import React, { useMemo, useState } from "react";
 
-import { compareLaps } from "../../lib/compareLaps";
+import { breakAtJumps, compareLaps } from "../../lib/compareLaps";
 import type { TelemetryDataPoint } from "../../lib/types";
 import { SectorBar } from "./SectorBar";
 import { TelemetryChartsSkeleton } from "./Skeleton";
@@ -48,9 +48,11 @@ export default function TelemetrySection({
 }: TelemetrySectionProps) {
 	const chartData = useMemo(
 		() =>
-			compareData
-				? compareLaps(dataWithGPSCoordinates, compareData)
-				: dataWithGPSCoordinates,
+			breakAtJumps(
+				compareData
+					? compareLaps(dataWithGPSCoordinates, compareData)
+					: dataWithGPSCoordinates,
+			),
 		[dataWithGPSCoordinates, compareData],
 	);
 	const sectorStartPct = trackSectorStarts ?? DEFAULT_SECTOR_STARTS;

@@ -43,7 +43,8 @@ function formatValue(value: unknown, digits: number): string {
 }
 
 const CHART_MARGIN = { top: 5, right: 5, left: 5, bottom: 5 };
-const X_AXIS_DOMAIN: ["dataMin", "dataMax"] = ["dataMin", "dataMax"];
+// The whole lap, so a lap that stops early isn't stretched to fill the chart.
+const X_AXIS_DOMAIN: [number, number] = [0, 100];
 const Y_AXIS_TICK = { fill: "var(--muted-foreground)", fontSize: 10 };
 const Y_AXIS_LINE = { stroke: "var(--border)" };
 

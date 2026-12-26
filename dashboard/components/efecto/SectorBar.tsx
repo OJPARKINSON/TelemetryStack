@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { JUMP_PCT } from "../../lib/compareLaps";
 import type { TelemetryDataPoint } from "../../lib/types";
 import { Bar } from "./Skeleton";
 
@@ -74,8 +75,11 @@ function useSectorTimes(
 				}
 			}
 
-			const sectorTime =
-				endPoint.LapCurrentLapTime - startPoint.LapCurrentLapTime;
+			// No time for a sector the car didn't drive from start to end.
+			const driven = minStartDiff <= JUMP_PCT && minEndDiff <= JUMP_PCT;
+			const sectorTime = driven
+				? endPoint.LapCurrentLapTime - startPoint.LapCurrentLapTime
+				: 0;
 
 			sectors.push({
 				time: sectorTime > 0 ? sectorTime : 0,
@@ -110,12 +114,12 @@ export function SectorBar({
 						type="button"
 						// biome-ignore lint/suspicious/noArrayIndexKey: sectors are positional
 						key={`S${i + 1}`}
-						disabled={!sector}
+						disabled={!sector?.time}
 						onClick={() => onSectorChange(activeSector === i ? null : i)}
 						className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
 							activeSector === i
 								? "bg-secondary text-foreground border border-border"
-								: "text-muted-foreground hover:text-foreground"
+								: "text-muted-foreground enabled:hover:text-foreground"
 						}`}
 					>
 						<span

@@ -26,7 +26,9 @@ func ConvertToGeoJSON(lapData []domain.TelemetryPoint, options ConversionOptions
 	}
 
 	coords := make([]ColourPosition, 0)
-	for _, lap := range lapData {
+	for i, lap := range lapData {
+		// Over 1% of the lap in one tick is a tow or reset to the pits, so the line must not follow it.
+		jumped := i > 0 && math.Abs(lap.LapDistPct-lapData[i-1].LapDistPct) > 0.01
 
 		normalisedSpeed := (lap.Speed - minSpeed) / (maxSpeed - minSpeed)
 
@@ -48,7 +50,7 @@ func ConvertToGeoJSON(lapData []domain.TelemetryPoint, options ConversionOptions
 			colour = "#22c55e"
 		}
 
-		if len(coords) > 0 && colour == coords[len(coords)-1].colour {
+		if !jumped && len(coords) > 0 && colour == coords[len(coords)-1].colour {
 			coords[len(coords)-1].Positions = append(coords[len(coords)-1].Positions, []float64{lap.Lon, lap.Lat})
 		} else {
 			coords = append(coords, ColourPosition{
