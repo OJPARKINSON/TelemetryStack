@@ -1,0 +1,9 @@
+# Once per clone: cd dashboard && pnpm install && pnpm exec lefthook install
+# The binary is a dashboard devDependency, so the hook needs its path.
+lefthook: dashboard/node_modules/.bin/lefthook
+
+pre-commit:
+  jobs:
+    - name: biome
+      root: dashboard/
+      run: pnpm exec biome check --files-ignore-unknown=true --no-errors-on-unmatched {staged_files}

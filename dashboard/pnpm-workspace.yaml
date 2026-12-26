@@ -1,5 +1,6 @@
 allowBuilds:
   esbuild: true
+  lefthook: false
 
 minimumReleaseAge: 1440
 
