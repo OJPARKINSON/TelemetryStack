@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS Tracks (
     ts TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS SessionUploads (
+    session_id TEXT,
+    file TEXT,
+    state TEXT,
+    ticks BIGINT,
+    updated_at TIMESTAMP,
+    ts TIMESTAMP
+);
+
 -- QuestDB built-ins that sqlc's PostgreSQL catalog doesn't know.
 CREATE FUNCTION first(DOUBLE PRECISION) RETURNS DOUBLE PRECISION AS '' LANGUAGE sql;
 CREATE FUNCTION last(DOUBLE PRECISION) RETURNS DOUBLE PRECISION AS '' LANGUAGE sql;

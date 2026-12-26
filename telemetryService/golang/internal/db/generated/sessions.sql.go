@@ -11,6 +11,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countTicks = `-- name: CountTicks :many
+SELECT session_id, COUNT(*) AS ticks FROM TelemetryTicks GROUP BY session_id
+`
+
+type CountTicksRow struct {
+	SessionID pgtype.Text `json:"session_id"`
+	Ticks     int64       `json:"ticks"`
+}
+
+func (q *Queries) CountTicks(ctx context.Context) ([]CountTicksRow, error) {
+	rows, err := q.db.Query(ctx, countTicks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTicksRow
+	for rows.Next() {
+		var i CountTicksRow
+		if err := rows.Scan(&i.SessionID, &i.Ticks); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT session_id, track_name, session_name, COUNT(DISTINCT lap_id) AS lap_count, MAX(timestamp) as last_updated FROM TelemetryTicks
 WHERE session_name IN ('PRACTICE', 'QUALIFY', 'RACE') AND lap_id > 0
@@ -51,4 +80,62 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUploads = `-- name: ListUploads :many
+SELECT session_id, state, ticks, updated_at FROM SessionUploads
+`
+
+type ListUploadsRow struct {
+	SessionID pgtype.Text      `json:"session_id"`
+	State     pgtype.Text      `json:"state"`
+	Ticks     pgtype.Int8      `json:"ticks"`
+	UpdatedAt pgtype.Timestamp `json:"updated_at"`
+}
+
+func (q *Queries) ListUploads(ctx context.Context) ([]ListUploadsRow, error) {
+	rows, err := q.db.Query(ctx, listUploads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUploadsRow
+	for rows.Next() {
+		var i ListUploadsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.State,
+			&i.Ticks,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const upsertUpload = `-- name: UpsertUpload :exec
+INSERT INTO SessionUploads (session_id, file, state, ticks, updated_at, ts)
+VALUES ($1, $2, $3, $4, now(), '1970-01-01T00:00:00.000000Z')
+`
+
+type UpsertUploadParams struct {
+	SessionID pgtype.Text `json:"session_id"`
+	File      pgtype.Text `json:"file"`
+	State     pgtype.Text `json:"state"`
+	Ticks     pgtype.Int8 `json:"ticks"`
+}
+
+func (q *Queries) UpsertUpload(ctx context.Context, arg UpsertUploadParams) error {
+	_, err := q.db.Exec(ctx, upsertUpload,
+		arg.SessionID,
+		arg.File,
+		arg.State,
+		arg.Ticks,
+	)
+	return err
 }

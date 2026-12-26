@@ -57,6 +57,7 @@ func (s *Server) setupRoutes() {
 	s.app.Put("/api/tracks/{trackId}", s.handlePutTrack)
 
 	s.app.Get("/api/sessions", s.handleGetSessions)
+	s.app.Put("/api/sessions/{sessionId}/upload", s.handlePutUpload)
 	s.app.Get("/api/sessions/{sessionId}/laps", s.handleGetLaps)
 	s.app.Get("/api/sessions/{sessionId}/laps/summary", s.handleGetLapSummaries)
 	s.app.Get("/api/sessions/{sessionId}/laps/{lapId}", s.handleGetTelemetry)

@@ -98,6 +98,24 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 	var firstTrackName string
 	var uploadErrs []error
 
+	// Sessions stay marked as having gaps until every one of their groups has uploaded, so
+	// any early return reports them that way.
+	uploads := map[string]string{}
+	ticksSent := map[string]int{}
+	putUpload := func(sessionID, state string) {
+		// Detached from ctx: an interrupted upload still has to report its gaps.
+		putCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := messaging.PutUpload(putCtx, fp.client, fp.config, sessionID, fileName, state, ticksSent[sessionID]); err != nil {
+			log.Printf("Failed to report session %s as %s: %v", sessionID, state, err)
+		}
+	}
+	defer func() {
+		for sessionID, state := range uploads {
+			putUpload(sessionID, state)
+		}
+	}()
+
 	for groupNumber, group := range groups {
 		select {
 		case <-ctx.Done():
@@ -146,6 +164,12 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 			log.Printf("Failed to send track %d: %v", groupWeekendInfo.TrackID, err)
 		}
 
+		earlierState, seen := uploads[groupSessionID]
+		if !seen {
+			putUpload(groupSessionID, messaging.UploadProcessing)
+		}
+		uploads[groupSessionID] = messaging.UploadGaps
+
 		if err := ibt.Process(ctx, group, processor); err != nil {
 			// Try to flush this processor before returning error
 			if flushErr := processor.FlushPendingData(); flushErr != nil {
@@ -164,11 +188,14 @@ func (fp *FileProcessor) ProcessFile(ctx context.Context, telemetryFolder string
 		// A failed upload doesn't stop the file's other groups; the file still fails at the end.
 		if err := pubSub.CloseContext(ctx); err != nil {
 			uploadErrs = append(uploadErrs, fmt.Errorf("group %d: %w", groupNumber, err))
+		} else if earlierState != messaging.UploadGaps {
+			uploads[groupSessionID] = messaging.UploadComplete
 		}
 
 		// Collect metrics from this group's PubSub
 		metrics := pubSub.GetMetrics()
 		totalRecords += metrics.TotalRecords
+		ticksSent[groupSessionID] += metrics.UniqueRecords
 		totalBatches += metrics.TotalBatches
 		if allMessagingMetrics == nil {
 			allMessagingMetrics = &metrics

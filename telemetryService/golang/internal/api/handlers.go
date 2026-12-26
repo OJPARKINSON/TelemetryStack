@@ -91,6 +91,40 @@ func (s *Server) handleGetLapSummaries(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, laps)
 }
 
+type putUploadBody struct {
+	File  string `json:"file"`
+	State string `json:"state"`
+	Ticks int64  `json:"ticks"` // ticks sent so far
+}
+
+// PUT /api/sessions/123456/upload
+func (s *Server) handlePutUpload(w http.ResponseWriter, r *http.Request) {
+	sessionID := chi.URLParam(r, "sessionId")
+	if !validNumericID(sessionID) {
+		respondError(w, http.StatusBadRequest, "Invalid session ID")
+		return
+	}
+
+	var body putUploadBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil {
+		respondError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+	validState := body.State == domain.UploadProcessing || body.State == domain.UploadComplete || body.State == domain.UploadGaps
+	if body.File == "" || len(body.File) > 255 || body.Ticks < 0 || !validState {
+		respondError(w, http.StatusBadRequest, "Invalid file or state")
+		return
+	}
+
+	if err := s.sessions.UpsertUpload(r.Context(), sessionID, body.File, body.State, body.Ticks); err != nil {
+		log.Println(err)
+		respondError(w, http.StatusInternalServerError, "Failed to store upload state")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type telemetryPointWire struct {
 	SessionTime        float64 `json:"session_time"`
 	Speed              float64 `json:"speed"`
@@ -307,7 +341,8 @@ type putTrackBody struct {
 	SectorStartPct []float64 `json:"sector_start_pct"`
 }
 
-func validTrackID(id string) bool {
+// Track and session IDs are both digits only.
+func validNumericID(id string) bool {
 	if id == "" {
 		return false
 	}
@@ -334,7 +369,7 @@ func validSectorStarts(pcts []float64) bool {
 // PUT /api/tracks/123
 func (s *Server) handlePutTrack(w http.ResponseWriter, r *http.Request) {
 	trackID := chi.URLParam(r, "trackId")
-	if !validTrackID(trackID) {
+	if !validNumericID(trackID) {
 		respondError(w, http.StatusBadRequest, "Invalid track ID")
 		return
 	}

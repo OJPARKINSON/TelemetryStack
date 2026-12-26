@@ -1,4 +1,5 @@
 import type { Session } from "../lib/sessions";
+import { cn } from "../lib/utils";
 import { SessionTypeSwitch } from "./efecto/SessionTypeSwitch";
 import { Bar } from "./efecto/Skeleton";
 
@@ -39,6 +40,22 @@ function formatRelativeTime(dateStr: string): string {
 	return "Just now";
 }
 
+const UPLOAD_STATES = {
+	complete: { label: "Complete", className: "text-emerald-500" },
+	processing: { label: "Processing", className: "text-muted-foreground" },
+	gaps: { label: "Gaps", className: "text-amber-500" },
+};
+
+/** Empty for sessions ingested before uploads were tracked. */
+function UploadState({ state }: { state: Session["upload_state"] }) {
+	const known = state && UPLOAD_STATES[state];
+	return (
+		<span className={cn("w-[10ch] text-xs", known?.className)}>
+			{known?.label}
+		</span>
+	);
+}
+
 export default function SessionSelector({ sessions }: SessionSelectorProps) {
 	return (
 		<div className="flex flex-col">
@@ -60,6 +77,7 @@ export default function SessionSelector({ sessions }: SessionSelectorProps) {
 						</div>
 					</div>
 					<div className="flex items-center gap-8">
+						<UploadState state={session.upload_state} />
 						<div className="flex items-center gap-2">
 							<span className="w-20 text-right text-muted-foreground text-xs">
 								{formatDate(session.last_updated)}

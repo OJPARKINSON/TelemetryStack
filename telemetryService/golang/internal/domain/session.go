@@ -8,7 +8,15 @@ type Session struct {
 	SessionName string    `json:"session_name"`
 	LapCount    int       `json:"lap_count"`
 	LastUpdated time.Time `json:"last_updated"`
+	UploadState string    `json:"upload_state,omitempty"`
 }
+
+// Upload states, reported by the ingest per file.
+const (
+	UploadProcessing = "processing"
+	UploadComplete   = "complete"
+	UploadGaps       = "gaps"
+)
 
 type Lap struct {
 	LapID int `json:"lap_id"`

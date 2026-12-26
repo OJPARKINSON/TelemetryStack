@@ -71,39 +71,9 @@ func (wp *WorkerPool) processWorkItem(ctx context.Context, workerID int, item Wo
 	processor.SetProgressCallback(wp.progress)
 
 	// No timeout: every wait in ProcessFile is bounded (HTTP timeout, capped retries), and a timeout
-	// here would cut off the publish drain mid-upload. Only an interrupt stops a file early.
-	processCtx := ctx
-
-	resultChan := make(chan struct {
-		result *processing.ProcessResult
-		err    error
-	}, 1)
-
-	go func() {
-		result, err := processor.ProcessFile(processCtx, filepath.Dir(item.FilePath), item.FileInfo)
-		resultChan <- struct {
-			result *processing.ProcessResult
-			err    error
-		}{result, err}
-	}()
-
-	// Wait for result or timeout
-	var result *processing.ProcessResult
-	var processErr error
-	select {
-	case res := <-resultChan:
-		result = res.result
-		processErr = res.err
-	case <-processCtx.Done():
-		// Graceful shutdown - attempt data flush
-		if flushErr := processor.FlushPendingData(); flushErr != nil {
-			wp.logger.Error("Failed to flush pending data during shutdown",
-				zap.String("file", item.FilePath),
-				zap.Error(flushErr),
-				zap.String("action", "Some data may be lost - check disk persistence directory"))
-		}
-		processErr = fmt.Errorf("processing cancelled due to graceful shutdown")
-	}
+	// here would cut off the publish drain mid-upload. An interrupt stops it early through ctx, and
+	// returning only once it has finished lets it report the upload's final state.
+	result, processErr := processor.ProcessFile(ctx, filepath.Dir(item.FilePath), item.FileInfo)
 
 	if processErr != nil {
 		wp.UpdateWorkerStatus(workerID, filename, "ERROR")

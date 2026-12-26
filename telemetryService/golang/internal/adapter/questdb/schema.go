@@ -84,10 +84,27 @@ func (s *Schema) CreateTableHTTP() error {
             DEDUP UPSERT KEYS(ts, track_id);
 	`
 
+	// One row per uploaded file, by the same constant-ts trick as Tracks.
+	uploads := `
+		    CREATE TABLE IF NOT EXISTS SessionUploads (
+                session_id SYMBOL,
+                file SYMBOL,
+                state SYMBOL,
+                ticks LONG,
+                updated_at TIMESTAMP,
+                ts TIMESTAMP
+            ) TIMESTAMP(ts) PARTITION BY YEAR
+            WAL
+            DEDUP UPSERT KEYS(ts, session_id, file);
+	`
+
 	for i := 0; i < 3; i++ {
 		err := s.execDDL(ticks)
 		if err == nil {
 			err = s.execDDL(tracks)
+		}
+		if err == nil {
+			err = s.execDDL(uploads)
 		}
 		if err == nil {
 			return nil

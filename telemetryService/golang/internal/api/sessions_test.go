@@ -40,3 +40,25 @@ func TestLapCSV(t *testing.T) {
 		t.Fatalf("missing lap: status %d, want 404", rec.Code)
 	}
 }
+
+func TestPutUpload(t *testing.T) {
+	cases := []struct {
+		name, id, body string
+		status         int
+	}{
+		{"valid", "77571117", `{"file":"a.ibt","state":"complete"}`, http.StatusNoContent},
+		{"non-digit id", "abc", `{"file":"a.ibt","state":"complete"}`, http.StatusBadRequest},
+		{"no file", "77571117", `{"state":"complete"}`, http.StatusBadRequest},
+		{"unknown state", "77571117", `{"file":"a.ibt","state":"done"}`, http.StatusBadRequest},
+		{"bad json", "77571117", `{`, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSessions{}
+			rec := serveTracks(f, http.MethodPut, "/api/sessions/"+tc.id+"/upload", tc.body)
+			if rec.Code != tc.status || (len(f.uploads) == 1) != (tc.status == http.StatusNoContent) {
+				t.Fatalf("status = %d, stored = %v; want %d", rec.Code, f.uploads, tc.status)
+			}
+		})
+	}
+}

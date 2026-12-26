@@ -38,6 +38,8 @@ type PubSub struct {
 
 	totalBatches     int
 	totalRecords     int
+	uniqueRecords    int
+	lastTickMicros   int64
 	totalBytes       int64
 	lastFlush        time.Time
 	batchSizeBytes   int
@@ -75,6 +77,7 @@ type publishRequest struct {
 type PublishMetrics struct {
 	TotalBatches        int
 	TotalRecords        int
+	UniqueRecords       int // iRacing repeats a tick now and then, and QuestDB stores the repeats once
 	TotalBytes          int64
 	CurrentBatchSize    int
 	LastFlush           time.Time
@@ -189,6 +192,10 @@ func (ps *PubSub) AddStructRecords(ticks []*ibt.TelemetryTick) error {
 
 		ps.recordBatch = append(ps.recordBatch, record)
 		ps.totalRecords++
+		if micros := tickTime.UnixMicro(); micros != ps.lastTickMicros {
+			ps.uniqueRecords++
+			ps.lastTickMicros = micros
+		}
 
 		estimatedSize := proto.Size(record)
 		ps.totalBytes += int64(estimatedSize)
@@ -457,6 +464,7 @@ func (ps *PubSub) GetMetrics() PublishMetrics {
 	return PublishMetrics{
 		TotalBatches:        ps.totalBatches,
 		TotalRecords:        ps.totalRecords,
+		UniqueRecords:       ps.uniqueRecords,
 		TotalBytes:          ps.totalBytes,
 		CurrentBatchSize:    len(ps.recordBatch),
 		LastFlush:           ps.lastFlush,

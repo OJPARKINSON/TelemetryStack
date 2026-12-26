@@ -30,6 +30,19 @@ func (r *Repository) ListSessions(ctx context.Context) (_ []domain.Session, err 
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
+	uploads, err := r.queries.ListUploads(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list uploads: %w", err)
+	}
+	counts, err := r.queries.CountTicks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count ticks: %w", err)
+	}
+	stored := make(map[string]int64, len(counts))
+	for _, c := range counts {
+		stored[c.SessionID.String] = c.Ticks
+	}
+	states := uploadStates(uploads, stored, time.Now())
 
 	sessions := make([]domain.Session, len(rows))
 	for i, row := range rows {
@@ -47,9 +60,70 @@ func (r *Repository) ListSessions(ctx context.Context) (_ []domain.Session, err 
 			SessionName: row.SessionName.String,
 			LapCount:    int(row.LapCount),
 			LastUpdated: lastUpdated,
+			UploadState: states[row.SessionID.String],
 		}
 	}
 	return sessions, nil
+}
+
+// The service accepts batches before it writes them, so a finished upload can trail in for a while.
+const uploadSettleTime = 2 * time.Minute
+
+// An ingest that crashed never reports back, so "processing" older than this counts as gaps.
+// shortcut: the ingest only reports at the start and end, so a slower upload shows gaps until it finishes.
+const uploadStallTime = time.Hour
+
+// uploadStates folds each session's files into its worst state: gaps, then processing, then complete.
+// A finished session with fewer ticks stored than sent is processing at first, and gaps after uploadSettleTime.
+func uploadStates(uploads []generated.ListUploadsRow, stored map[string]int64, now time.Time) map[string]string {
+	rank := map[string]int{domain.UploadComplete: 1, domain.UploadProcessing: 2, domain.UploadGaps: 3}
+	states := make(map[string]string, len(uploads))
+	sent := make(map[string]int64, len(uploads))
+	latest := make(map[string]time.Time, len(uploads))
+	// A copy of a file ("name 2.ibt") sends the same ticks again, and they are stored once.
+	counted := make(map[generated.ListUploadsRow]bool, len(uploads))
+	for _, u := range uploads {
+		id, state := u.SessionID.String, u.State.String
+		if state == domain.UploadProcessing && now.Sub(u.UpdatedAt.Time) > uploadStallTime {
+			state = domain.UploadGaps
+		}
+		if rank[state] > rank[states[id]] {
+			states[id] = state
+		}
+		if key := (generated.ListUploadsRow{SessionID: u.SessionID, Ticks: u.Ticks}); !counted[key] {
+			counted[key] = true
+			sent[id] += u.Ticks.Int64
+		}
+		if u.UpdatedAt.Time.After(latest[id]) {
+			latest[id] = u.UpdatedAt.Time
+		}
+	}
+	for id, state := range states {
+		if state != domain.UploadComplete || stored[id] >= sent[id] {
+			continue
+		}
+		states[id] = domain.UploadGaps
+		if now.Sub(latest[id]) < uploadSettleTime {
+			states[id] = domain.UploadProcessing
+		}
+	}
+	return states
+}
+
+func (r *Repository) UpsertUpload(ctx context.Context, sessionID, file, state string, ticks int64) (err error) {
+	start := time.Now()
+	defer func() { observeQuery("upsert_upload", start, err) }()
+
+	err = r.queries.UpsertUpload(ctx, generated.UpsertUploadParams{
+		SessionID: pgtype.Text{String: sessionID, Valid: true},
+		File:      pgtype.Text{String: file, Valid: true},
+		State:     pgtype.Text{String: state, Valid: true},
+		Ticks:     pgtype.Int8{Int64: ticks, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("upsert upload: %w", err)
+	}
+	return nil
 }
 
 func (r *Repository) ListLaps(ctx context.Context, sessionID, sessionName string) (_ []domain.Lap, err error) {

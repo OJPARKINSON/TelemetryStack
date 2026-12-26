@@ -21,12 +21,15 @@ export interface SessionRow {
 	session_id: string;
 	session_name: SessionType;
 	track_name: string;
+	/** Absent for sessions ingested before uploads were tracked. */
+	upload_state?: "processing" | "complete" | "gaps";
 }
 
 export interface Session {
 	session_id: string;
 	track_name: string;
 	last_updated: string;
+	upload_state: SessionRow["upload_state"];
 	/** Number of laps of each type the session holds. */
 	laps: Partial<Record<SessionType, number>>;
 }
@@ -41,6 +44,7 @@ export function groupSessions(rows: SessionRow[]): Session[] {
 				session_id: row.session_id,
 				track_name: row.track_name,
 				last_updated: row.last_updated,
+				upload_state: row.upload_state,
 				laps: {},
 			};
 			sessions.set(row.session_id, session);

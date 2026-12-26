@@ -8,6 +8,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Sessionupload struct {
+	SessionID pgtype.Text      `json:"session_id"`
+	File      pgtype.Text      `json:"file"`
+	State     pgtype.Text      `json:"state"`
+	Ticks     pgtype.Int8      `json:"ticks"`
+	UpdatedAt pgtype.Timestamp `json:"updated_at"`
+	Ts        pgtype.Timestamp `json:"ts"`
+}
+
 type Telemetrytick struct {
 	SessionID          pgtype.Text      `json:"session_id"`
 	LapID              pgtype.Int4      `json:"lap_id"`
