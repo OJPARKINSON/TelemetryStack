@@ -21,8 +21,7 @@ interface SectorBarProps {
 const SECTOR_COLORS = ["#ef4444", "#f59e0b", "#22c55e"];
 
 function formatSectorTime(seconds: number): string {
-	if (seconds <= 0) return "--.--.--";
-	return seconds.toFixed(2);
+	return seconds > 0 ? `${seconds.toFixed(2)}s` : "–";
 }
 
 function useSectorTimes(
@@ -107,23 +106,22 @@ export function SectorBar({
 	if (sectors.length === 0) return null;
 
 	return (
-		<div className="flex items-center justify-between px-6 py-3 border-t border-border">
-			<div className="flex items-center gap-2">
+		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 py-3 border-t border-border whitespace-nowrap">
+			<div className="flex flex-wrap items-center">
 				{sectors.map((sector, i) => (
 					<button
 						type="button"
-						// biome-ignore lint/suspicious/noArrayIndexKey: sectors are positional
-						key={`S${i + 1}`}
+						key={sectorStartPct[i]}
 						disabled={!sector?.time}
 						onClick={() => onSectorChange(activeSector === i ? null : i)}
-						className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+						className={`flex items-center gap-1.5 px-1.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
 							activeSector === i
 								? "bg-secondary text-foreground border border-border"
 								: "text-muted-foreground enabled:hover:text-foreground"
 						}`}
 					>
 						<span
-							className="w-2 h-2 rounded-full"
+							className="w-2 h-2 shrink-0 rounded-full"
 							style={{
 								backgroundColor: SECTOR_COLORS[i % SECTOR_COLORS.length],
 							}}
@@ -131,7 +129,7 @@ export function SectorBar({
 						<span className="font-semibold">S{i + 1}</span>
 						<span className="font-mono">
 							{sector ? (
-								`${formatSectorTime(sector.time)}s`
+								formatSectorTime(sector.time)
 							) : (
 								<Bar className="w-[6ch]" />
 							)}
